@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -85,10 +84,12 @@ func InitHoneycomb(ctx context.Context) (*Provider, error) {
 		sdklog.WithProcessor(sdklog.NewBatchProcessor(lexp)),
 		sdklog.WithResource(res))
 
-	p.Handler = &spanContextHandler{next: otelSlogHandler{
-		next:   redactingHandler{next: jsonHandler},
+	// Redaction must wrap the OTel exporter too, otherwise secret-bearing
+	// attrs would ship to Honeycomb before the scrubber sees them.
+	p.Handler = &spanContextHandler{next: redactingHandler{next: otelSlogHandler{
+		next:   jsonHandler,
 		logger: p.Logs.Logger("agentbaseline/sandboxd"),
-	}}
+	}}}
 	return p, nil
 }
 
@@ -170,12 +171,13 @@ func (h redactingHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func redactAttrs(attrs []slog.Attr) []slog.Attr {
-	for i, a := range attrs {
+	out := append([]slog.Attr(nil), attrs...)
+	for i, a := range out {
 		if secretKey(a.Key) {
-			attrs[i].Value = slog.StringValue("[REDACTED]")
+			out[i].Value = slog.StringValue("[REDACTED]")
 		}
 	}
-	return attrs
+	return out
 }
 
 // otelSlogHandler forwards redacted records to the OTel LoggerProvider.
@@ -275,7 +277,3 @@ func InjectTraceEnv(ctx context.Context, env map[string]string) {
 	env["TRACEPARENT"] = fmt.Sprintf("00-%s-%s-%s",
 		sc.TraceID().String(), sc.SpanID().String(), sc.TraceFlags().String())
 }
-
-// Transport wraps an http.RoundTripper to keep the hop-count low; it is
-// exported for reuse by the MITM proxy upstream dialer.
-type Transport struct{ Base http.RoundTripper }

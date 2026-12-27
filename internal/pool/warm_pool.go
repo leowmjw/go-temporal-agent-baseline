@@ -65,6 +65,10 @@ type WarmPool struct {
 	idle    []*WarmVM
 	bound   map[string]*WarmVM // sandboxID -> vm
 	counter atomic.Int64
+
+	// px is set by ServeEgress; bootVM starts an accept loop for every new
+	// VM once set, so replenished VMs can serve egress too.
+	px atomic.Pointer[proxy.MITMProxy]
 }
 
 // New creates the pool. Boot VMs lazily via Fill.
@@ -85,13 +89,18 @@ func New(cfg Config, alloc *storage.Allocator, ledger *audit.Ledger, log *slog.L
 }
 
 // bootVM clones the golden rootfs and starts one microVM.
-func (p *WarmPool) bootVM(ctx context.Context) (*WarmVM, error) {
+func (p *WarmPool) bootVM(ctx context.Context) (_ *WarmVM, err error) {
 	n := p.counter.Add(1)
 	id := fmt.Sprintf("sbx-%d", n)
 	disk, err := p.alloc.Clone(id)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			_ = p.alloc.Destroy(disk) // don't leak the CoW clone on failure
+		}
+	}()
 	boot, err := vz.NewLinuxBootLoader(p.cfg.VMLinuxPath,
 		vz.WithInitrd(p.cfg.InitrdPath),
 		vz.WithCommandLine("console=hvc0 "+p.cfg.KernelCmdline))
@@ -151,6 +160,13 @@ func (p *WarmPool) bootVM(ctx context.Context) (*WarmVM, error) {
 		return nil, fmt.Errorf("pool: %s listen vsock:8080: %w", id, err)
 	}
 	w.Egress = l
+	// Check px under mu so a VM booted while ServeEgress is registering
+	// can't slip past both the store and the snapshot.
+	p.mu.Lock()
+	if px := p.px.Load(); px != nil {
+		go p.acceptLoop(ctx, w, px)
+	}
+	p.mu.Unlock()
 	return w, nil
 }
 
@@ -211,6 +227,31 @@ func (p *WarmPool) Destroy(ctx context.Context, w *WarmVM) error {
 	return nil
 }
 
+// Close stops every VM and removes all CoW disks. Call on daemon shutdown.
+func (p *WarmPool) Close(ctx context.Context) {
+	p.mu.Lock()
+	vms := append([]*WarmVM(nil), p.idle...)
+	p.idle = nil
+	for _, w := range p.bound {
+		vms = append(vms, w)
+	}
+	p.bound = map[string]*WarmVM{}
+	p.mu.Unlock()
+	for _, w := range vms {
+		if w.Egress != nil {
+			w.Egress.Close()
+		}
+		if w.VM != nil {
+			if err := w.VM.Stop(); err != nil {
+				p.log.WarnContext(ctx, "pool close: vm stop", "vm", w.id, "error", err)
+			}
+		}
+		if err := p.alloc.Destroy(w.Disk); err != nil {
+			p.log.WarnContext(ctx, "pool close: disk destroy", "vm", w.id, "error", err)
+		}
+	}
+}
+
 func str(p *string) string {
 	if p == nil {
 		return ""
@@ -240,10 +281,12 @@ type boundConn struct {
 
 func (c *boundConn) sandboxID() string { return c.w.BoundID() }
 
-// ServeEgress registers an accept loop on every current and future VM's
-// vsock:8080 listener, feeding bound connections into the MITM proxy.
+// ServeEgress registers the MITM proxy and starts accept loops on every
+// current VM's vsock:8080 listener. VMs booted later (via Fill replenish)
+// get their loop from bootVM once px is set here.
 func (p *WarmPool) ServeEgress(ctx context.Context, px *proxy.MITMProxy) {
 	p.mu.Lock()
+	p.px.Store(px)
 	vms := append([]*WarmVM(nil), p.idle...)
 	for _, w := range p.bound {
 		vms = append(vms, w)

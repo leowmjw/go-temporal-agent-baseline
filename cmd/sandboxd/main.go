@@ -35,6 +35,8 @@ func main() {
 			os.Exit(runAuditCLI(args[1:]))
 		case "policy":
 			os.Exit(runPolicyCLI(args[1:]))
+		case "ca":
+			os.Exit(runCACLIfn(args[1:]))
 		case "-h", "--help", "help":
 			slog.Info("usage: sandboxd [audit verify --db PATH | policy validate|synthesize ...]")
 			return

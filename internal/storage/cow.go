@@ -36,7 +36,18 @@ func (a *Allocator) Clone(name string) (string, error) {
 			return "", fmt.Errorf("storage: clone %s: %w", name, err)
 		}
 	}
+	syncDir(a.WorkDir)
 	return dst, nil
+}
+
+// syncDir fsyncs a directory so a just-created entry survives a crash.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	defer d.Close()
+	_ = d.Sync()
 }
 
 // Destroy removes the clone.

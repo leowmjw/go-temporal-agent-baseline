@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -33,12 +34,75 @@ func NewCertAuthority() (*CertAuthority, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newCAFromKey(key)
+}
+
+// LoadOrCreateCertAuthority persists the root CA (cert + key) under dir so
+// the PEM baked into the guest rootfs keeps matching the daemon across
+// restarts. certPath is written world-readable; keyPath is mode 0600.
+func LoadOrCreateCertAuthority(certPath, keyPath string) (*CertAuthority, error) {
+	if certPEM, keyPEM, err := readPair(certPath, keyPath); err == nil {
+		if ca, err := parseCA(certPEM, keyPEM); err == nil {
+			return ca, nil
+		}
+	}
+	ca, err := NewCertAuthority()
+	if err != nil {
+		return nil, err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(ca.key)
+	if err != nil {
+		return nil, err
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(certPath, ca.pemDER, 0o644); err != nil {
+		return nil, err
+	}
+	return ca, nil
+}
+
+func readPair(certPath, keyPath string) ([]byte, []byte, error) {
+	c, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	k, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, k, nil
+}
+
+func parseCA(certPEM, keyPEM []byte) (*CertAuthority, error) {
+	cb, _ := pem.Decode(certPEM)
+	kb, _ := pem.Decode(keyPEM)
+	if cb == nil || kb == nil {
+		return nil, fmt.Errorf("proxy: malformed persisted CA")
+	}
+	cert, err := x509.ParseCertificate(cb.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, err := x509.ParseECPrivateKey(kb.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if time.Now().After(cert.NotAfter) {
+		return nil, fmt.Errorf("proxy: persisted CA expired")
+	}
+	return &CertAuthority{cert: cert, key: key, pemDER: certPEM, leafs: map[string]*tls.Certificate{}}, nil
+}
+
+func newCAFromKey(key *ecdsa.PrivateKey) (*CertAuthority, error) {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: "AgentBaseline Ephemeral Sandbox Root CA"},
 		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
+		NotAfter:              time.Now().Add(30 * 24 * time.Hour),
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,

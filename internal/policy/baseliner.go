@@ -18,6 +18,7 @@ const (
 	ModeBaselineAllow  Mode = "baseline_allow"
 	ModeBaselineExpand Mode = "baseline_expand"
 	ModeEnforceDeny    Mode = "enforce_deny"
+	ModeEnforceNoGrant Mode = "enforce_no_grant"
 	ModeEnforceForbid  Mode = "enforce_forbid"
 	ModePermitted      Mode = "permitted"
 )
@@ -79,8 +80,32 @@ func NewBaseliner(db *sql.DB) (*Baseliner, error) {
 	return &Baseliner{db: db}, nil
 }
 
+// validObsField reports whether a value is safe to record and later embed
+// into synthesized Cedar text. Values originate from guest-controlled HTTP
+// lines, so we reject anything outside a conservative charset to prevent
+// Cedar injection at synthesis time.
+func validObsField(s string) bool {
+	if len(s) == 0 || len(s) > 255 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '-', r == '_', r == ':', r == '/', r == '*':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Record persists one egress observation.
 func (b *Baseliner) Record(ctx context.Context, o Observation) error {
+	for _, f := range []string{o.Profile, o.Method, o.Host} {
+		if !validObsField(f) {
+			return fmt.Errorf("baseliner: unsafe field %q", f)
+		}
+	}
 	_, err := b.db.ExecContext(ctx, `
 INSERT INTO egress_violations (ts, run_id, sandbox_id, profile, method, host,
 	path, model, package_name, reason, mode)
@@ -138,6 +163,12 @@ func (b *Baseliner) SynthesizeCedar(ctx context.Context, profile string) (string
 	return sb.String(), nil
 }
 
+// cedarEscape escapes a value embedded in a double-quoted Cedar literal.
+func cedarEscape(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	return strings.ReplaceAll(s, `"`, `\"`)
+}
+
 // synthesizePermit renders one candidate as a schema-valid permit block.
 func synthesizePermit(c CandidateRule) string {
 	return fmt.Sprintf(`@id("synth-%s")
@@ -149,12 +180,34 @@ permit(
     principal.profile == "%s" &&
     context.host == "%s"
 };
-`, c.ID, c.Method, c.Profile, c.Host)
+`, c.ID, cedarEscape(c.Method), cedarEscape(c.Profile), cedarEscape(c.Host))
+}
+
+// renderPermit renders a candidate as a permit block with the requested
+// principal scope (profile-scoped or fleet-wide).
+func renderPermit(c CandidateRule, global bool) string {
+	principal := "principal is Sandbox,"
+	cond := fmt.Sprintf(`    principal.profile == "%s" &&
+    context.host == "%s"`, cedarEscape(c.Profile), cedarEscape(c.Host))
+	if global {
+		principal = `principal in SandboxGroup::"all-workers",`
+		cond = fmt.Sprintf(`    context.host == "%s"`, cedarEscape(c.Host))
+	}
+	return fmt.Sprintf(`@id("synth-%s")
+permit(
+    %s
+    action == Action::"%s",
+    resource is Endpoint
+) when {
+%s
+};
+`, c.ID, principal, cedarEscape(c.Method), cond)
 }
 
 // PromoteRules appends the selected candidate rules to a Cedar policy
-// document. If global is true the principal is rewritten to
-// `principal in SandboxGroup::"all-workers"` so the rule applies fleet-wide.
+// document. Rules whose @id is already present are skipped (dedupe), and
+// the rule body is regenerated from the structured candidate rather than
+// string-patched, so a scope change can never silently corrupt the block.
 func PromoteRules(doc string, cands []CandidateRule, global bool) string {
 	var sb strings.Builder
 	sb.WriteString(doc)
@@ -170,13 +223,10 @@ func PromoteRules(doc string, cands []CandidateRule, global bool) string {
 	sort.Strings(ids)
 	for _, id := range ids {
 		c := byID[id]
-		body := c.Cedar
-		if global {
-			body = strings.Replace(body,
-				"principal is Sandbox,",
-				`principal in SandboxGroup::"all-workers",`, 1)
+		if strings.Contains(doc, `@id("synth-`+id+`")`) {
+			continue // already promoted
 		}
-		sb.WriteString(body)
+		sb.WriteString(renderPermit(c, global))
 		sb.WriteString("\n")
 	}
 	return sb.String()

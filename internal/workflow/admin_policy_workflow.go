@@ -93,9 +93,13 @@ func AdminPolicyGovernanceWorkflow(ctx workflow.Context, req GovernanceRequest) 
 	res.WindowGranted = true
 	defer func() {
 		dctx, _ := workflow.NewDisconnectedContext(ctx)
-		_ = workflow.ExecuteActivity(
+		err := workflow.ExecuteActivity(
 			workflow.WithActivityOptions(dctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute}),
 			"RevokeBaselineWindow", req.TargetProfile).Get(dctx, nil)
+		if err != nil {
+			logger.Error("baseline window revoke failed; profile may stay expanded",
+				"profile", req.TargetProfile, "error", err)
+		}
 	}()
 	logger.Info("baseline window granted", "profile", req.TargetProfile, "expires", expiry)
 

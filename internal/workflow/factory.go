@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	execpkg "github.com/leow/agentbaseline/internal/exec"
@@ -121,9 +122,10 @@ type Activities struct {
 	ApplyAndReloadRulesFn   func(ctx context.Context, req ApplyRequest) error
 }
 
-// ActivityNames maps stable Temporal activity names to the hook fields.
+// ActivityNames maps stable Temporal activity names to the hook fields
+// that are actually configured; nil hooks are omitted.
 func (a *Activities) ActivityNames() map[string]any {
-	return map[string]any{
+	all := map[string]any{
 		"AuthorizeAndSpawn":     a.AuthorizeAndSpawnFn,
 		"ExecAgentLoop":         a.ExecAgentLoopFn,
 		"DestroySandbox":        a.DestroySandboxFn,
@@ -132,6 +134,12 @@ func (a *Activities) ActivityNames() map[string]any {
 		"CollectCandidateRules": a.CollectCandidateRulesFn,
 		"ApplyAndReloadRules":   a.ApplyAndReloadRulesFn,
 	}
+	for name, fn := range all {
+		if fn == nil {
+			delete(all, name)
+		}
+	}
+	return all
 }
 
 // SoftwareFactoryLevel2Workflow claims a warm microVM, executes the agent
@@ -141,6 +149,9 @@ func SoftwareFactoryLevel2Workflow(ctx workflow.Context, req RunRequest) (RunRes
 	logger := workflow.GetLogger(ctx)
 	actx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 10 * time.Minute,
+		// VM-mutating activities must not retry blindly: a retry after a
+		// partial Claim leaks warm-pool capacity.
+		RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 3},
 	})
 
 	var handle SandboxHandle
@@ -155,9 +166,13 @@ func SoftwareFactoryLevel2Workflow(ctx workflow.Context, req RunRequest) (RunRes
 	}
 	defer func() {
 		dctx, _ := workflow.NewDisconnectedContext(ctx)
-		_ = workflow.ExecuteActivity(
+		err := workflow.ExecuteActivity(
 			workflow.WithActivityOptions(dctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute}),
 			"DestroySandbox", handle).Get(dctx, nil)
+		if err != nil {
+			logger.Error("sandbox destroy failed; VM may be leaked",
+				"sandbox_id", handle.SandboxID, "error", err)
+		}
 	}()
 
 	exitCode := 0

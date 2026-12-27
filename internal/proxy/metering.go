@@ -46,12 +46,14 @@ func CostMicroUSD(model string, in, out int64) int64 {
 // frames and final JSON chunks for `usage` fields, then reports the total
 // on Close.
 type MeteringReadCloser struct {
-	rc       io.ReadCloser
-	model    string
-	onUsage  func(UsageDelta)
-	buf      bytes.Buffer
-	usage    UsageDelta
-	reportMu sync.Once
+	rc        io.ReadCloser
+	model     string
+	onUsage   func(UsageDelta)
+	buf       bytes.Buffer
+	usage     UsageDelta
+	reportMu  sync.Once
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewMeteringReadCloser wraps rc; onUsage fires once when the body closes.
@@ -114,15 +116,19 @@ func (m *MeteringReadCloser) scanLine(line []byte) {
 	m.usage.CostMicroUSD = CostMicroUSD(m.model, in, out)
 }
 
-// Close flushes any trailing JSON usage body and reports once.
+// Close flushes any trailing JSON usage body, reports once, and closes
+// the underlying body at most once.
 func (m *MeteringReadCloser) Close() error {
-	m.scanLine(bytes.TrimSpace(m.buf.Bytes()))
-	m.reportMu.Do(func() {
-		if m.onUsage != nil {
-			m.onUsage(m.usage)
-		}
+	m.closeOnce.Do(func() {
+		m.scanLine(bytes.TrimSpace(m.buf.Bytes()))
+		m.reportMu.Do(func() {
+			if m.onUsage != nil {
+				m.onUsage(m.usage)
+			}
+		})
+		m.closeErr = m.rc.Close()
 	})
-	return m.rc.Close()
+	return m.closeErr
 }
 
 // BudgetTracker enforces per-sandbox token and cost ceilings.

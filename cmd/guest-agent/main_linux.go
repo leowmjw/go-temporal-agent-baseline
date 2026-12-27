@@ -14,7 +14,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sync"
+	"syscall"
 
 	"github.com/mdlayher/vsock"
 
@@ -25,10 +27,13 @@ const (
 	hostCID      = 2 // vsock context ID of the macOS host
 	egressPort   = 8080
 	execPort     = 9000
-	httpProxyEnv = "http://127.0.0.1:8080"
+	egressAddr   = "127.0.0.1:8080" // loopback endpoint guests dial
+	httpProxyEnv = "http://" + egressAddr
 )
 
+// main is PID 1; orphaned descendants reparent to us, so we must reap them.
 func main() {
+	go reapOrphans()
 	go serveEgressBridge()
 	if err := serveExec(context.Background()); err != nil {
 		fmt.Fprintln(os.Stderr, "guest-agent: exec server:", err)
@@ -38,7 +43,7 @@ func main() {
 
 // serveEgressBridge forwards 127.0.0.1:8080 <-> vsock(2):8080.
 func serveEgressBridge() {
-	l, err := net.Listen("tcp", "127.0.0.1:8080")
+	l, err := net.Listen("tcp", egressAddr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "guest-agent: egress listen:", err)
 		return
@@ -60,6 +65,21 @@ func serveEgressBridge() {
 	}
 }
 
+// reapOrphans reaps reparented grandchildren so they don't linger as zombies.
+func reapOrphans() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGCHLD)
+	for range ch {
+		var ws syscall.WaitStatus
+		for {
+			pid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil)
+			if pid <= 0 || err != nil {
+				break
+			}
+		}
+	}
+}
+
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -67,6 +87,10 @@ func pipe(a, b net.Conn) {
 	go func() { defer wg.Done(); io.Copy(b, a) }()
 	wg.Wait()
 }
+
+// statusPrefix frames the trailing exit-status line so it can never be
+// confused with a program's own JSON output.
+const statusPrefix = "\x00EXIT\x00"
 
 // serveExec accepts ExecRequest NDJSON on vsock:9000 and runs commands.
 func serveExec(ctx context.Context) error {
@@ -91,7 +115,7 @@ func handleExec(ctx context.Context, conn net.Conn) {
 	}
 	var req execpkg.ExecRequest
 	if err := json.Unmarshal(line, &req); err != nil || len(req.Command) == 0 {
-		fmt.Fprintf(conn, `{"exit_code":2}`+"\n")
+		fmt.Fprintf(conn, statusPrefix+`{"exit_code":2}`+"\n")
 		return
 	}
 
@@ -109,10 +133,18 @@ func handleExec(ctx context.Context, conn net.Conn) {
 	if req.Workdir != "" {
 		cmd.Dir = req.Workdir
 	}
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		fmt.Fprintf(conn, statusPrefix+`{"exit_code":126}`+"\n")
+		return
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		fmt.Fprintf(conn, statusPrefix+`{"exit_code":126}`+"\n")
+		return
+	}
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(conn, "guest-agent: start: %v\n{\"exit_code\":126}\n", err)
+		fmt.Fprintf(conn, "guest-agent: start: %v\n"+statusPrefix+`{"exit_code":126}`+"\n", err)
 		return
 	}
 	var wg sync.WaitGroup
@@ -129,5 +161,5 @@ func handleExec(ctx context.Context, conn net.Conn) {
 			code = 127
 		}
 	}
-	fmt.Fprintf(conn, "\n{\"exit_code\":%d}\n", code)
+	fmt.Fprintf(conn, statusPrefix+fmt.Sprintf(`{"exit_code":%d}`+"\n", code))
 }

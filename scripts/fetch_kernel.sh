@@ -3,10 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ALPINE_VERSION="${ALPINE_VERSION:-3.21.0}"
 ALPINE_FLAVOR="${ALPINE_FLAVOR:-3.21}"
 BASE="https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_FLAVOR}/releases/aarch64"
-IMG="alpine-virt-${ALPINE_VERSION}-aarch64.iso"
+
+# Resolve the latest published alpine-virt ISO for this flavor (or pin
+# ALPINE_VERSION=x.y.z to force a specific release).
+if [[ -n "${ALPINE_VERSION:-}" ]]; then
+  IMG="alpine-virt-${ALPINE_VERSION}-aarch64.iso"
+else
+  IMG=$(curl -fsSL "${BASE}/" \
+    | grep -oE 'alpine-virt-[0-9.]+-aarch64\.iso' | sort -V | tail -1)
+  [[ -n "$IMG" ]] || { echo "could not resolve alpine-virt release" >&2; exit 1; }
+fi
 
 echo ">> fetching ${BASE}/${IMG}"
 curl -fSL -o /tmp/alpine-virt.iso "${BASE}/${IMG}"

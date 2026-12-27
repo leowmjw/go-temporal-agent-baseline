@@ -138,9 +138,14 @@ export PATH="/opt/homebrew/opt/e2fsprogs/sbin:$PATH"
 ./scripts/build_rootfs.sh
 """
 
+[tasks.ca-init]
+description = "Generate the persistent MITM Root CA under SANDBOX_WORK_DIR so rootfs can bake it"
+depends = ["build-host"]
+run = "./bin/sandboxd ca init --dir $SANDBOX_WORK_DIR"
+
 [tasks.bootstrap]
-description = "First-time setup: fetch kernel/initrd, build binaries, and pack rootfs.img"
-depends = ["fetch-kernel", "build", "rootfs"]
+description = "First-time setup: fetch kernel/initrd, build binaries, mint CA, and pack rootfs.img"
+depends = ["fetch-kernel", "build", "ca-init", "rootfs"]
 
 [tasks.test]
 description = "Run all standalone Temporal testsuite, governance, baseliner, and hash-chain ledger tests"

@@ -3,7 +3,9 @@ package proxy
 import (
 	"context"
 	"log/slog"
+	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cedar-policy/cedar-go"
@@ -45,9 +47,9 @@ type Decision struct {
 // PolicyRuntime evaluates Cedar policies with atomic hot-reload and
 // TTL-bounded timed baseline expansion windows.
 type PolicyRuntime struct {
-	policies   cedar.PolicySet
-	policiesMu sync.RWMutex
+	policies atomic.Pointer[cedar.PolicySet]
 
+	applyMu         sync.Mutex // serializes merge+write+reload of the policy file
 	mu              sync.Mutex
 	baselineWindows map[string]time.Time // profile -> expiry
 	grants          map[string]Grant     // sandboxID -> grant
@@ -70,15 +72,10 @@ func NewPolicyRuntime(policyPath string, b *policy.Baseliner, l *audit.Ledger, l
 	if log == nil {
 		log = slog.Default()
 	}
-	return &PolicyRuntime{
-		policies:        *ps,
-		baselineWindows: map[string]time.Time{},
-		grants:          map[string]Grant{},
-		Baseliner:       b,
-		Ledger:          l,
-		Log:             log,
-		PolicySrc:       policyPath,
-	}, nil
+	rt := newPolicyRuntime(b, l, log)
+	rt.policies.Store(ps)
+	rt.PolicySrc = policyPath
+	return rt, nil
 }
 
 // NewPolicyRuntimeInline builds a runtime from an in-memory Cedar document
@@ -91,17 +88,25 @@ func NewPolicyRuntimeInline(doc string, b *policy.Baseliner, l *audit.Ledger, lo
 	if err := policy.ValidatePolicySet(ps); err != nil {
 		return nil, err
 	}
+	if err := policy.ValidatePolicySet(ps); err != nil {
+		return nil, err
+	}
+	rt := newPolicyRuntime(b, l, log)
+	rt.policies.Store(ps)
+	return rt, nil
+}
+
+func newPolicyRuntime(b *policy.Baseliner, l *audit.Ledger, log *slog.Logger) *PolicyRuntime {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &PolicyRuntime{
-		policies:        *ps,
 		baselineWindows: map[string]time.Time{},
 		grants:          map[string]Grant{},
 		Baseliner:       b,
 		Ledger:          l,
 		Log:             log,
-	}, nil
+	}
 }
 
 // Reload swaps in a validated policy document (SIGHUP handler path).
@@ -113,11 +118,38 @@ func (rt *PolicyRuntime) Reload(path string) error {
 	if err := policy.ValidatePolicySet(ps); err != nil {
 		return err
 	}
-	rt.policiesMu.Lock()
-	rt.policies = *ps
+	rt.applyMu.Lock()
+	rt.policies.Store(ps)
 	rt.PolicySrc = path
-	rt.policiesMu.Unlock()
+	rt.applyMu.Unlock()
 	rt.Log.Info("policy reloaded", "policy.path", path)
+	return nil
+}
+
+// ApplyAndReload merges candidate rules into the policy file and swaps the
+// in-memory set atomically. Serializes with Reload so concurrent applies
+// and SIGHUP reloads cannot clobber each other.
+func (rt *PolicyRuntime) ApplyAndReload(path string, sel []policy.CandidateRule, global bool) error {
+	rt.applyMu.Lock()
+	defer rt.applyMu.Unlock()
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	merged := policy.PromoteRules(string(doc), sel, global)
+	ps, err := cedar.NewPolicySetFromBytes(path, []byte(merged))
+	if err != nil {
+		return err
+	}
+	if err := policy.ValidatePolicySet(ps); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(merged), 0o644); err != nil {
+		return err
+	}
+	rt.policies.Store(ps)
+	rt.PolicySrc = path
+	rt.Log.Info("policy applied", "policy.path", path, "rules", len(sel))
 	return nil
 }
 
@@ -173,7 +205,7 @@ func (rt *PolicyRuntime) grantFor(sandboxID string) (Grant, bool) {
 func (rt *PolicyRuntime) EvaluateAndRecord(ctx context.Context, er EgressRequest) Decision {
 	g, ok := rt.grantFor(er.SandboxID)
 	if !ok {
-		return rt.finish(ctx, er, Decision{Allowed: false, Mode: policy.ModeEnforceDeny, Reason: "no active grant for sandbox"})
+		return rt.finish(ctx, er, Decision{Allowed: false, Mode: policy.ModeEnforceNoGrant, Reason: "no active grant for sandbox"})
 	}
 	if !time.Now().Before(g.ExpiresAt) {
 		return rt.finish(ctx, er, Decision{Allowed: false, Mode: policy.ModeEnforceDeny, Reason: "grant expired"})
@@ -225,14 +257,13 @@ func (rt *PolicyRuntime) EvaluateAndRecord(ctx context.Context, er EgressRequest
 		ctxMap["package_name"] = cedar.String(er.PackageName)
 	}
 
-	rt.policiesMu.RLock()
-	decision, diag := cedar.Authorize(&rt.policies, entities, cedar.Request{
+	ps := rt.policies.Load()
+	decision, diag := cedar.Authorize(ps, entities, cedar.Request{
 		Principal: principal,
 		Action:    action,
 		Resource:  resource,
 		Context:   cedar.NewRecord(ctxMap),
 	})
-	rt.policiesMu.RUnlock()
 
 	var d Decision
 	switch {

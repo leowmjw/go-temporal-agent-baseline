@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -127,6 +128,10 @@ func (p *MITMProxy) ServeConnWithID(ctx context.Context, conn net.Conn, sandboxI
 	if err != nil {
 		host = req.Host
 	}
+	if !validConnectHost(host) {
+		p.Log.WarnContext(ctx, "invalid CONNECT host", "host", host, "sandbox_id", sandboxID)
+		return
+	}
 	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
@@ -146,10 +151,33 @@ func (p *MITMProxy) ServeConnWithID(ctx context.Context, conn net.Conn, sandboxI
 	p.serveTLSRequests(ctx, tconn, sandboxID, host)
 }
 
+// validConnectHost restricts CONNECT targets to DNS names and IP literals;
+// anything else is rejected before it can flow into policy metadata or
+// synthesized Cedar.
+func validConnectHost(h string) bool {
+	if len(h) == 0 || len(h) > 253 {
+		return false
+	}
+	for _, r := range h {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '.', r == '-', r == ':', r == '[', r == ']':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// proxyIdleTimeout bounds each read/write cycle on the guest TLS tunnel.
+const proxyIdleTimeout = 5 * time.Minute
+
 // serveTLSRequests reads proxied requests until the guest closes the tunnel.
 func (p *MITMProxy) serveTLSRequests(ctx context.Context, conn *tls.Conn, sandboxID, host string) {
 	br := bufio.NewReader(conn)
 	for {
+		// Bound the tunnel so a wedged guest can't hold it open forever.
+		_ = conn.SetDeadline(time.Now().Add(proxyIdleTimeout))
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			return
@@ -163,16 +191,26 @@ func (p *MITMProxy) serveTLSRequests(ctx context.Context, conn *tls.Conn, sandbo
 	}
 }
 
+// maxProxyBody is the largest JSON request body we buffer for model
+// extraction; larger payloads are rejected rather than silently truncated.
+const maxProxyBody = 1 << 20
+
+// errBodyTooLarge is returned when a JSON body exceeds maxProxyBody.
+var errBodyTooLarge = fmt.Errorf("request body exceeds %d bytes", maxProxyBody)
+
 // extractModel pulls {"model": "..."} out of a JSON request body.
 func extractModel(req *http.Request) (string, []byte, error) {
 	if req.Body == nil || !strings.Contains(req.Header.Get("Content-Type"), "json") {
 		return "", nil, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(req.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(req.Body, maxProxyBody+1))
 	if err != nil {
 		return "", nil, err
 	}
 	req.Body.Close()
+	if len(body) > maxProxyBody {
+		return "", nil, errBodyTooLarge
+	}
 	var probe struct {
 		Model string `json:"model"`
 	}
@@ -180,22 +218,25 @@ func extractModel(req *http.Request) (string, []byte, error) {
 	return probe.Model, body, nil
 }
 
+// hostIs reports whether host equals domain or is a subdomain of it.
+func hostIs(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
+}
+
 // packageName extracts the package name from a registry URL path.
 func packageName(host, path string) string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
-	case strings.Contains(host, "pypi.org"):
-		parts := strings.Split(strings.Trim(path, "/"), "/")
+	case hostIs(host, "pypi.org"):
 		if len(parts) >= 2 && parts[0] == "pypi" {
 			return parts[1]
 		}
-	case strings.Contains(host, "registry.npmjs.org"):
-		parts := strings.Split(strings.Trim(path, "/"), "/")
-		if len(parts) >= 1 && parts[0] != "" {
+	case hostIs(host, "registry.npmjs.org"):
+		if parts[0] != "" {
 			return parts[0]
 		}
-	case strings.Contains(host, "proxy.golang.org"):
-		parts := strings.Split(strings.Trim(path, "/"), "/")
-		if len(parts) >= 1 && parts[0] != "" {
+	case hostIs(host, "proxy.golang.org"):
+		if parts[0] != "" {
 			return parts[0]
 		}
 	}
@@ -207,10 +248,14 @@ func (p *MITMProxy) handleRequest(ctx context.Context, conn *tls.Conn, req *http
 	defer req.Body.Close()
 	model, body, err := extractModel(req)
 	if err != nil {
-		return writeSimpleResponse(conn, http.StatusBadGateway, "read body")
+		status := http.StatusBadGateway
+		if err == errBodyTooLarge {
+			status = http.StatusRequestEntityTooLarge
+		}
+		return writeSimpleResponse(conn, status, "read body")
 	}
 	if body != nil {
-		req.Body = io.NopCloser(strings.NewReader(string(body)))
+		req.Body = io.NopCloser(bytes.NewReader(body))
 		req.ContentLength = int64(len(body))
 	}
 
@@ -253,7 +298,9 @@ func (p *MITMProxy) handleRequest(ctx context.Context, conn *tls.Conn, req *http
 		if isLLM {
 			telemetry.FinishGenAISpan(span, 0, 0, 0, string(dec.Mode), err)
 		}
-		return writeSimpleResponse(conn, http.StatusBadGateway, err.Error())
+		p.Log.WarnContext(ctx, "upstream request failed",
+			"sandbox_id", sandboxID, "host", host, "error", err)
+		return writeSimpleResponse(conn, http.StatusBadGateway, "upstream error")
 	}
 	defer resp.Body.Close()
 
