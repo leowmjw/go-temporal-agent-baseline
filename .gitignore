@@ -32,3 +32,26 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# --- AgentBaseline build & runtime artifacts ---
+# Compiled binaries (mise run build)
+bin/
+
+# VM artifacts (mise run fetch-kernel / rootfs)
+vmlinux
+initrd.img
+rootfs.img
+*.iso
+
+# Runtime state: audit.db (WAL + SHM), CoW sandbox clones, ephemeral Root CA
+var/
+
+# Host-only secrets (keep .env.local.example tracked)
+.env.local
+.env.*.local
+
+# Alpine rootfs staging leftovers
+alpine-rootfs/
+
+# macOS
+.DS_Store

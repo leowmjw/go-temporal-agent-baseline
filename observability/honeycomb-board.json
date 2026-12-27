@@ -1,0 +1,54 @@
+{
+  "name": "AgentBaseline Level 2 — Secure Software Factory",
+  "description": "Wide-event SLIs for sandbox, network, supply-chain and identity boundaries of the vz/v4 microVM control plane.",
+  "queries": [
+    {
+      "name": "Egress decisions by mode",
+      "query": {
+        "breakdowns": ["policy.decision", "policy.profile"],
+        "calculations": [{"op": "COUNT"}],
+        "filters": [{"column": "boundary", "op": "=", "value": "network"}],
+        "time_range": 3600
+      }
+    },
+    {
+      "name": "VM claim latency",
+      "query": {
+        "breakdowns": [],
+        "calculations": [{"op": "P99", "column": "duration_ms"}],
+        "filters": [{"column": "name", "op": "=", "value": "vm_claim"}],
+        "time_range": 3600
+      }
+    },
+    {
+      "name": "LLM token & cost burn",
+      "query": {
+        "breakdowns": ["gen_ai.request.model", "gen_ai.conversation.id"],
+        "calculations": [
+          {"op": "SUM", "column": "gen_ai.usage.input_tokens"},
+          {"op": "SUM", "column": "gen_ai.usage.output_tokens"},
+          {"op": "SUM", "column": "agentbaseline.cost_micro_usd"}
+        ],
+        "time_range": 86400
+      }
+    },
+    {
+      "name": "Baseline expansion windows",
+      "query": {
+        "breakdowns": ["policy.profile"],
+        "calculations": [{"op": "COUNT"}],
+        "filters": [{"column": "policy.decision", "op": "=", "value": "baseline_expand"}],
+        "time_range": 86400
+      }
+    }
+  ],
+  "slos": [
+    {
+      "name": "VM claim < 10ms",
+      "sli": "duration_ms",
+      "filter": {"column": "name", "op": "=", "value": "vm_claim"},
+      "target": 0.99,
+      "threshold_ms": 10
+    }
+  ]
+}
