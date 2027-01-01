@@ -1,68 +1,41 @@
 //go:build linux
 
 // guest-agent runs as PID 1 (/init) inside the networkless Linux microVM.
-// It bridges guest loopback TCP 127.0.0.1:8080 -> host vsock:8080 (the MITM
+// It bridges guest loopback TCP 127.0.0.1:8080 -> host vsock(2):8080 (the MITM
 // egress proxy) and serves host ExecRequest commands on vsock:9000.
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
 	"os/signal"
-	"sync"
+	"runtime"
 	"syscall"
 
 	"github.com/mdlayher/vsock"
-
-	execpkg "github.com/leow/agentbaseline/internal/exec"
-)
-
-const (
-	hostCID      = 2 // vsock context ID of the macOS host
-	egressPort   = 8080
-	execPort     = 9000
-	egressAddr   = "127.0.0.1:8080" // loopback endpoint guests dial
-	httpProxyEnv = "http://" + egressAddr
+	"golang.org/x/sys/unix"
 )
 
 // main is PID 1; orphaned descendants reparent to us, so we must reap them.
 func main() {
+	ctx := context.Background()
 	go reapOrphans()
-	go serveEgressBridge()
-	if err := serveExec(context.Background()); err != nil {
+	go func() {
+		if err := ServeEgressBridge(ctx, egressAddr, dialHostVsockEgress); err != nil {
+			fmt.Fprintln(os.Stderr, "guest-agent: egress bridge:", err)
+		}
+	}()
+	if err := serveExec(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "guest-agent: exec server:", err)
 		os.Exit(1)
 	}
 }
 
-// serveEgressBridge forwards 127.0.0.1:8080 <-> vsock(2):8080.
-func serveEgressBridge() {
-	l, err := net.Listen("tcp", egressAddr)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "guest-agent: egress listen:", err)
-		return
-	}
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			defer c.Close()
-			up, err := vsock.Dial(hostCID, egressPort, nil)
-			if err != nil {
-				return
-			}
-			defer up.Close()
-			pipe(c, up)
-		}()
-	}
+func dialHostVsockEgress(ctx context.Context) (net.Conn, error) {
+	return vsock.Dial(hostCID, egressPort, nil)
 }
 
 // reapOrphans reaps reparented grandchildren so they don't linger as zombies.
@@ -80,86 +53,52 @@ func reapOrphans() {
 	}
 }
 
-func pipe(a, b net.Conn) {
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); io.Copy(a, b) }()
-	go func() { defer wg.Done(); io.Copy(b, a) }()
-	wg.Wait()
-}
-
-// statusPrefix frames the trailing exit-status line so it can never be
-// confused with a program's own JSON output.
-const statusPrefix = "\x00EXIT\x00"
-
-// serveExec accepts ExecRequest NDJSON on vsock:9000 and runs commands.
+// serveExec accepts ExecRequest JSON + SBX2 framed streams on vsock:9000.
 func serveExec(ctx context.Context) error {
 	l, err := vsock.Listen(execPort, nil)
 	if err != nil {
 		return err
 	}
-	for {
-		conn, err := l.Accept()
-		if err != nil {
-			return err
-		}
-		go handleExec(ctx, conn)
+	defer l.Close()
+	return ServeExecListener(ctx, l, DefaultExecPolicy())
+}
+
+// applyPrivilegeDrop configures Linux credential dropping on cmd when
+// policy.DropPrivileges is enabled and guest-agent is running as root.
+// Note: Go's syscall.Credential has no NoNewPrivs field on Linux; PR_SET_NO_NEW_PRIVS
+// is applied per-thread right before fork/exec in startCommand.
+func applyPrivilegeDrop(cmd *exec.Cmd, policy ExecPolicy) {
+	if !policy.DropPrivileges || os.Geteuid() != 0 {
+		return
+	}
+	uid := policy.RunAsUID
+	if uid <= 0 {
+		uid = DefaultRunAsUID
+	}
+	gid := policy.RunAsGID
+	if gid <= 0 {
+		gid = DefaultRunAsGID
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Credential = &syscall.Credential{
+		Uid:         uint32(uid),
+		Gid:         uint32(gid),
+		NoSetGroups: true,
 	}
 }
 
-func handleExec(ctx context.Context, conn net.Conn) {
-	defer conn.Close()
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
-	if err != nil {
-		return
-	}
-	var req execpkg.ExecRequest
-	if err := json.Unmarshal(line, &req); err != nil || len(req.Command) == 0 {
-		fmt.Fprintf(conn, statusPrefix+`{"exit_code":2}`+"\n")
-		return
-	}
-
-	env := append(os.Environ(),
-		"HTTP_PROXY="+httpProxyEnv,
-		"HTTPS_PROXY="+httpProxyEnv,
-		"http_proxy="+httpProxyEnv,
-		"https_proxy="+httpProxyEnv)
-	for k, v := range req.Env {
-		env = append(env, k+"="+v)
-	}
-
-	cmd := exec.CommandContext(ctx, req.Command[0], req.Command[1:]...)
-	cmd.Env = env
-	if req.Workdir != "" {
-		cmd.Dir = req.Workdir
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		fmt.Fprintf(conn, statusPrefix+`{"exit_code":126}`+"\n")
-		return
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		fmt.Fprintf(conn, statusPrefix+`{"exit_code":126}`+"\n")
-		return
-	}
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(conn, "guest-agent: start: %v\n"+statusPrefix+`{"exit_code":126}`+"\n", err)
-		return
-	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); io.Copy(conn, stdout) }()
-	go func() { defer wg.Done(); io.Copy(conn, stderr) }()
-	wg.Wait()
-
-	code := 0
-	if err := cmd.Wait(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		} else {
-			code = 127
+// startCommand starts cmd. On Linux, when policy.DropPrivileges is active and
+// running as root, it locks the OS thread and sets PR_SET_NO_NEW_PRIVS=1 via
+// prctl before forking so the child inherits NoNewPrivs across execve.
+func startCommand(cmd *exec.Cmd, policy ExecPolicy) error {
+	if policy.DropPrivileges && os.Geteuid() == 0 {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+			return fmt.Errorf("guest-agent: prctl(PR_SET_NO_NEW_PRIVS): %w", err)
 		}
 	}
-	fmt.Fprintf(conn, statusPrefix+fmt.Sprintf(`{"exit_code":%d}`+"\n", code))
+	return cmd.Start()
 }

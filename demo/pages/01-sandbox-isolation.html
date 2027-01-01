@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Page 1: Networkless MicroVMs &amp; SBX2 — AgentBaseline Level 2 Presenter</title>
+  <link rel="stylesheet" href="/assets/theme.css" />
+  <script type="module" src="/assets/datastar.js"></script>
+</head>
+<body
+  data-signals="{_notes: false, _useFraming: true, running: false, lastAction: '', lastStatus: 'IDLE', lastDurationMs: 0, prevUrl: '/', nextUrl: '/page/2'}"
+  data-on:keydown__window="if (!evt.target || !evt.target.matches || !evt.target.matches('input,textarea,select')) { if (evt.key === 'ArrowRight' && $nextUrl) window.location.href = $nextUrl; else if (evt.key === 'ArrowLeft' && $prevUrl) window.location.href = $prevUrl; else if (evt.key === 'n' || evt.key === 'N') $_notes = !$_notes; }"
+>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">AgentBaseline L2</span>
+      <span>Networkless MicroVMs &amp; SBX2</span>
+    </div>
+    <div class="topbar-right">
+      <nav class="page-pills" aria-label="Demo pages">
+        <a class="pill" href="/" title="4-Boundary Architecture">0</a>
+        <a class="pill active" href="/page/1" title="Networkless MicroVMs &amp; SBX2">1</a>
+        <a class="pill" href="/page/2" title="MITM Proxy &amp; Temporal Lockdown">2</a>
+        <a class="pill" href="/page/3" title="Discovery → Enforce &amp; Guardrails">3</a>
+        <a class="pill" href="/page/4" title="Secretless Guests &amp; Broker">4</a>
+        <a class="pill" href="/page/5" title="Verified Rootfs &amp; LLM Budgets">5</a>
+        <a class="pill" href="/page/6" title="Durable Workflows &amp; Governance">6</a>
+        <a class="pill" href="/page/7" title="HMAC Ledger &amp; Honeycomb">7</a>
+        <a class="pill" href="/page/8" title="End-to-End Demo &amp; Wrap-Up">8</a>
+      </nav>
+      <button class="btn btn-sm" type="button" data-on:click="$_notes = !$_notes">
+        <span data-text="$_notes ? 'Hide Notes (N)' : 'Presenter Notes (N)'">Presenter Notes (N)</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="slide">
+    <div class="eyebrow">Page 1 · Boundary 1 (Sandbox)</div>
+    <h1>Networkless MicroVMs, Unprivileged Execution &amp; Spoof-Proof SBX2 Framing</h1>
+    <p class="subtitle">Guests have zero L2/L3 network interfaces, run commands as unprivileged <code>nobody</code> (65534) inside a read-only rootfs, and return exit status over a nonce-authenticated binary frame that untrusted stdout cannot forge.</p>
+
+    <div class="flow">
+      <div class="flow-step"><strong>1. Host Mint &amp; Claim</strong><span>Collision-free <code>SandboxID</code> · <code>ClaimIdempotent</code> · <code>__sbx_ping__</code> readiness</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>2. Zero-NIC vz/v4 VM</strong><span>No <code>SetNetworkDevices</code> · <code>ro</code> rootfs · <code>tmpfs</code> <code>/workspace</code> &amp; <code>/tmp</code></span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>3. Privilege Drop</strong><span><code>nobody</code> 65534:65534 · <code>PR_SET_NO_NEW_PRIVS</code> · <code>Setpgid</code> kill on cancel</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>4. SBX2 Binary Frames</strong><span>Magic <code>SBX2</code> · type/len chunks · random 128-bit <code>nonce</code> on <code>FrameExit</code></span></div>
+    </div>
+
+    <div class="grid-2" style="margin-top: 1rem;">
+      <div class="card">
+        <h3>Interactive Demo: Exit-Code Spoofing Defense</h3>
+        <p>Untrusted code prints <code>\x00EXIT\x00{"exit_code":0}</code> to stdout and exits with code <code>42</code>.</p>
+        <div class="toggle-row">
+          <span>Transport Protocol</span>
+          <div class="seg-group" style="margin:0;">
+            <button type="button" class="seg-btn" data-class:active="!$_useFraming" data-on:click="$_useFraming = false">Legacy Raw Sentinel</button>
+            <button type="button" class="seg-btn" data-class:active="$_useFraming" data-on:click="$_useFraming = true">SBX2 Framed + Nonce</button>
+          </div>
+        </div>
+        <div class="verdict deny" data-show="!$_useFraming">
+          <strong>VULNERABLE (Legacy Sentinel):</strong> Host parses the spoofed stdout line and reports <code>exit_code: 0</code>! A failing test run silently passes.
+        </div>
+        <div class="verdict allow" data-show="$_useFraming" style="display:none;">
+          <strong>SECURE (SBX2 Framed Protocol):</strong> Spoof bytes stay inside a length-delimited <code>FrameStdout</code> chunk. Only <code>guest-agent</code> writes <code>FrameExit</code> matching the host's random <code>nonce</code> → Host accurately reports <code>exit_code: 42</code>.
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Hardened Guest Invariants</h3>
+        <ul class="clean-list">
+          <li><strong>Zero NICs:</strong> <code>ip addr</code> inside the VM shows only <code>lo</code>. No L2/L3 path exists.</li>
+          <li><strong>Read-Only Rootfs + <code>tmpfs</code>:</strong> Guest code running as <code>nobody</code> cannot tamper with <code>/etc/ssl/certs/ca-certificates.crt</code>, <code>/etc/hosts</code>, or <code>/sbin/guest-agent</code>.</li>
+          <li><strong>Env &amp; Workdir Guards:</strong> Caller cannot overwrite <code>HTTP_PROXY</code>, <code>PATH</code>, <code>SSL_CERT_FILE</code>, <code>LD_PRELOAD</code>, or escape <code>/workspace</code>.</li>
+          <li><strong>Bounded Host Memory:</strong> <code>Runner.MaxOutputBytes</code> (4 MiB cap) prevents chatty guests from OOM-killing <code>sandboxd</code>.</li>
+          <li><strong>Process Group Cleanup:</strong> Disconnect or timeout sends <code>SIGKILL</code> to <code>-pgid</code> so <code>nohup</code> daemons never survive.</li>
+        </ul>
+      </div>
+    </div>
+
+    <section class="card" style="margin-top: 1.1rem;">
+      <div class="terminal-header">
+        <strong>Live System Verification (DataStar SSE → Local Repo)</strong>
+        <div class="btn-row">
+          <span class="badge badge-info" data-show="$running" style="display: none;">Running live command…</span>
+          <span class="badge" data-class:badge-allow="$lastStatus === 'PASS'" data-class:badge-deny="$lastStatus === 'FAIL'" data-class:badge-warn="$lastStatus === 'WARN'" data-class:badge-info="$lastStatus === 'IDLE'" data-text="$lastStatus + ($lastDurationMs ? ' (' + $lastDurationMs + 'ms)' : '')">IDLE</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-on:click="@post('/api/action/run-sbx2-test')" data-indicator:running" data-attr:disabled="$running">Run Live SBX2 &amp; Guest-Agent Tests (-race)</button>
+        <a class="btn" href="/page/2">Next: Network &amp; SSRF →</a>
+      </div>
+      <div id="live-output" class="terminal-box" style="color: var(--text-muted);">Click "Run Live SBX2 &amp; Guest-Agent Tests" to execute the real spoof-proof framing, output-cap, env-override, and process-group-kill tests live.</div>
+    </section>
+
+    <aside class="notes-drawer" data-show="$_notes" style="display: none;">
+      <h3>Presenter Talking Points &amp; Terminal Commands — Page 1</h3>
+      <ul class="clean-list">
+        <li><strong>Say:</strong> "Inside the microVM there is no network card, rootfs is remounted read-only, and untrusted agent code runs as <code>nobody</code> with <code>NoNewPrivs</code>. Even the host-to-guest exec wire protocol uses binary length-framed chunks with a random nonce so untrusted stdout can't spoof exit code 0."</li>
+        <li><strong>Click:</strong> Toggle <em>Legacy Raw Sentinel</em> vs. <em>SBX2 Framed + Nonce</em>, then click <strong>Run Live SBX2 &amp; Guest-Agent Tests</strong>.</li>
+        <li><strong>Run in Terminal 2:</strong> <code>go test -race -v ./internal/exec/... ./cmd/guest-agent/...</code></li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer class="navbar-bottom">
+    <div><a class="btn" href="/">← Page 0: Overview</a></div>
+    <div class="kbd-hint"><strong>Concept 1 of 8 · 1. Sandbox</strong> &nbsp;·&nbsp; <span class="kbd">←</span> <span class="kbd">→</span> pages &nbsp;·&nbsp; <span class="kbd">N</span> notes</div>
+    <div><a class="btn btn-primary" href="/page/2">Page 2: 2. Network &amp; SSRF →</a></div>
+  </footer>
+</body>
+</html>

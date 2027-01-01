@@ -1,18 +1,15 @@
 {
   "run_id": "run-standalone-001",
-  "sandbox_id": "sbx-standalone-001",
+  "sandbox_id": "",
   "profile": "level2-coding-workers",
   "grant_ttl": 3600000000000,
+  "token_budget": 200000,
+  "cost_budget_micro_usd": 5000000,
   "commands": [
     {
       "run_id": "run-standalone-001",
       "command": ["go", "mod", "download"],
-      "env": {
-        "HTTP_PROXY": "http://127.0.0.1:8080",
-        "HTTPS_PROXY": "http://127.0.0.1:8080",
-        "OPENAI_API_KEY": "sbx_dummy_oai_standalone",
-        "GITHUB_TOKEN": "sbx_dummy_gh_standalone"
-      },
+      "env": {},
       "workdir": "/workspace/rate-limiter"
     },
     {

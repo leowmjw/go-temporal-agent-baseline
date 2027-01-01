@@ -1,13 +1,25 @@
 [tools]
-go = "latest"
+go = "1.27.5"
 
 [env]
+# Ensure user-installed Go binaries (such as `temporal` in ~/go/bin) are always on PATH
+_.path = ["{{env.HOME}}/go/bin"]
+
 # Host-side control plane configuration (real keys stay strictly on the macOS host)
 SANDBOX_DB_PATH = "{{config_root}}/var/audit.db"
+SANDBOX_STATE_PATH = "{{config_root}}/var/state.db"
 SANDBOX_WORK_DIR = "{{config_root}}/var/sandboxes"
 SANDBOX_POLICY_PATH = "{{config_root}}/policy/egress.cedar"
 WARM_POOL_SIZE = "2"
+VMLINUX_PATH = "{{config_root}}/vmlinux"
+INITRD_PATH = "{{config_root}}/initrd.img"
+ROOTFS_PATH = "{{config_root}}/rootfs.img"
+READONLY_ROOTFS = "true"
+
+# Local dev Temporal (loopback-bound 127.0.0.1:7233; host MITM egress blocks all
+# loopback/Temporal access from sandboxes; staging/prod use TEMPORAL_TLS_* + mTLS)
 TEMPORAL_ADDRESS = "127.0.0.1:7233"
+TEMPORAL_NAMESPACE = "agent-baseline"
 TEMPORAL_TASK_QUEUE = "agent-factory-level2"
 
 # OpenTelemetry -> Honeycomb export (host-only; guest receives TRACEPARENT only)
@@ -15,12 +27,13 @@ OTEL_SERVICE_NAME = "agentbaseline-sandboxd"
 OTEL_EXPORTER_OTLP_ENDPOINT = "https://api.honeycomb.io"
 OTEL_EXPORTER_OTLP_PROTOCOL = "http/protobuf"
 OTEL_TRACES_SAMPLER = "always_on"
+OTEL_SEMCONV_STABILITY_OPT_IN = "gen_ai_latest_experimental"
 
 # Real secrets injected only by the host MITM proxy / OTel exporter
 _.file = ".env.local"
 
 [tasks.doctor]
-description = "Verify macOS Apple Silicon host, toolchain, e2fsprogs, secrets, VM images, and Cedar policies"
+description = "Verify host platform, toolchain, Temporal CLI, Root CA expiry, audit ledger, VM images, and strict Cedar policies"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
@@ -36,25 +49,43 @@ OS=$(uname -s); ARCH=$(uname -m)
 if [[ "$OS" == "Darwin" && "$ARCH" == "arm64" ]]; then
   ok "Host platform: $OS/$ARCH (Apple Silicon Virtualization.framework supported)"
 else
-  warn "Host platform: $OS/$ARCH (vz/v4 requires darwin/arm64; standalone Temporal tests still work)"
+  warn "Host platform: $OS/$ARCH (vz/v4 VM boot requires darwin/arm64; CLIs, Temporal tests, and cross-OS builds work)"
 fi
 
-for cmd in go temporal codesign curl unzip; do
+for cmd in go temporal curl unzip; do
   if command -v "$cmd" >/dev/null 2>&1; then
     ok "CLI present: $cmd ($(command -v "$cmd"))"
   else
-    fail "Missing required CLI: $cmd"
+    fail "Missing required CLI: $cmd (ensure ~/go/bin is on PATH)"
   fi
 done
+
+if [[ "$OS" == "Darwin" ]]; then
+  if command -v codesign >/dev/null 2>&1; then
+    ok "CLI present: codesign ($(command -v codesign))"
+  else
+    fail "Missing required macOS CLI: codesign"
+  fi
+fi
+
+if command -v overmind >/dev/null 2>&1; then
+  ok "Optional CLI present: overmind (not required; use 'mise run dev')"
+else
+  warn "Optional CLI not installed: overmind (unused; local dev runs directly via 'mise run dev')"
+fi
 
 if command -v mkfs.ext4 >/dev/null 2>&1 || [[ -x /opt/homebrew/opt/e2fsprogs/sbin/mkfs.ext4 ]]; then
   ok "e2fsprogs (mkfs.ext4) available for rootfs packing"
 else
-  fail "Missing mkfs.ext4 (install via: brew install e2fsprogs)"
+  if [[ "$OS" == "Darwin" ]]; then
+    fail "Missing mkfs.ext4 (install via: brew install e2fsprogs)"
+  else
+    warn "mkfs.ext4 not installed (needed on macOS to pack rootfs.img via brew install e2fsprogs)"
+  fi
 fi
 
 if [[ -f go.mod ]] && go list -m all >/dev/null 2>&1; then
-  ok "Go modules verified (go.mod)"
+  ok "Go modules verified (go.mod, $(go version))"
 else
   fail "Go modules incomplete or missing (run: go mod tidy)"
 fi
@@ -65,7 +96,7 @@ else
   fail "Missing or invalid vz.entitlements"
 fi
 
-for secret in REAL_OPENAI_API_KEY REAL_GITHUB_TOKEN HONEYCOMB_API_KEY; do
+for secret in REAL_OPENAI_API_KEY REAL_GITHUB_TOKEN REAL_ANTHROPIC_API_KEY HONEYCOMB_API_KEY; do
   if [[ -n "${!secret:-}" ]]; then
     ok "Host secret loaded: $secret"
   else
@@ -73,46 +104,84 @@ for secret in REAL_OPENAI_API_KEY REAL_GITHUB_TOKEN HONEYCOMB_API_KEY; do
   fi
 done
 
-for img in vmlinux initrd.img rootfs.img; do
-  if [[ -f "$img" ]]; then
+WORK_DIR="${SANDBOX_WORK_DIR:-var/sandboxes}"
+DB_PATH="${SANDBOX_DB_PATH:-var/audit.db}"
+CA_PEM="${WORK_DIR}/sandbox-root-ca.pem"
+if [[ -f "$CA_PEM" ]]; then
+  if command -v openssl >/dev/null 2>&1; then
+    if openssl x509 -in "$CA_PEM" -noout -checkend 604800 >/dev/null 2>&1; then
+      EXPIRY=$(openssl x509 -in "$CA_PEM" -noout -enddate 2>/dev/null | sed 's/^notAfter=//')
+      ok "MITM Root CA present and valid: $CA_PEM (expires: $EXPIRY)"
+    elif openssl x509 -in "$CA_PEM" -noout >/dev/null 2>&1; then
+      warn "MITM Root CA expires within 7 days or is expired: $CA_PEM (rotate: rm ${WORK_DIR}/sandbox-root-ca*.pem && mise run ca-init rootfs)"
+    else
+      fail "MITM Root CA file is unreadable or invalid PEM: $CA_PEM"
+    fi
+  else
+    ok "MITM Root CA present: $CA_PEM"
+  fi
+else
+  warn "MITM Root CA not minted yet: $CA_PEM (run: mise run ca-init or mise run bootstrap)"
+fi
+
+for img in "${VMLINUX_PATH:-vmlinux}" "${INITRD_PATH:-initrd.img}" "${ROOTFS_PATH:-rootfs.img}"; do
+  if [[ -s "$img" ]]; then
     ok "VM artifact present: $img ($(du -h "$img" | cut -f1))"
   else
     warn "VM artifact missing: $img (run 'mise run fetch-kernel' / 'mise run rootfs')"
   fi
 done
 
-if [[ -f bin/sandboxd ]]; then
-  if codesign -d --entitlements :- bin/sandboxd 2>/dev/null | grep -q "com.apple.security.virtualization"; then
-    ok "bin/sandboxd signed with com.apple.security.virtualization"
+SANDBOXD_BIN=""
+if [[ -x bin/sandboxd ]]; then
+  SANDBOXD_BIN="./bin/sandboxd"
+  if [[ "$OS" == "Darwin" && "$ARCH" == "arm64" ]]; then
+    if codesign -d --entitlements :- bin/sandboxd 2>/dev/null | grep -q "com.apple.security.virtualization"; then
+      ok "bin/sandboxd signed with com.apple.security.virtualization"
+    else
+      fail "bin/sandboxd lacks virtualization entitlement (run: mise run build-host)"
+    fi
   else
-    fail "bin/sandboxd lacks virtualization entitlement (run: mise run build-host)"
+    ok "bin/sandboxd binary present (darwin/arm64 build)"
   fi
 else
   warn "bin/sandboxd not built yet (run: mise run build)"
 fi
 
-for pol in policy/baseline_allow_all.cedar policy/egress.cedar; do
-  if [[ -f "$pol" ]]; then
-    if go run ./cmd/sandboxd policy validate --policy "$pol" >/dev/null 2>&1; then
-      ok "Cedar policy schema-validated: $pol"
-    else
-      fail "Cedar policy failed schema validation: $pol"
-    fi
+run_sandboxd() {
+  if [[ -n "$SANDBOXD_BIN" && "$OS" == "Darwin" && "$ARCH" == "arm64" ]]; then
+    "$SANDBOXD_BIN" "$@"
   else
-    fail "Missing Cedar policy file: $pol"
+    go run ./cmd/sandboxd "$@"
   fi
-done
+}
+
+if run_sandboxd policy validate --all >/dev/null 2>&1; then
+  ok "Cedar policies strictly validated (schema + mandatory forbid guardrails): policy/egress.cedar, policy/baseline_allow_all.cedar"
+else
+  fail "Strict Cedar policy validation failed (run: mise run policy-validate)"
+fi
+
+if [[ -f "$DB_PATH" ]]; then
+  if run_sandboxd audit verify --db "$DB_PATH" >/dev/null 2>&1; then
+    ok "Audit ledger hash chain & HMAC verified: $DB_PATH"
+  else
+    fail "Audit ledger verification FAILED: $DB_PATH (run: mise run audit-verify)"
+  fi
+else
+  warn "Audit ledger not created yet: $DB_PATH (created on first daemon start)"
+fi
 
 echo "=== Summary: ${PASS} passed, ${WARN} warnings, ${FAIL} failed ==="
 [[ "$FAIL" -eq 0 ]]
 """
 
 [tasks.fetch-kernel]
-description = "Download and decompress Alpine ARM64 virt vmlinux and initrd.img for vz/v4"
+description = "Download, SHA-256 verify, and extract Alpine ARM64 virt vmlinux and initrd.img for vz/v4"
 run = "./scripts/fetch_kernel.sh"
 
 [tasks.build-guest]
-description = "Cross-compile static Linux ARM64 guest vsock bridge & exec daemon"
+description = "Cross-compile static Linux ARM64 guest vsock bridge & SBX2 exec daemon"
 run = """
 mkdir -p bin
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/guest-agent ./cmd/guest-agent
@@ -131,7 +200,7 @@ description = "Build both guest-agent and entitled macOS sandboxd host daemon"
 depends = ["build-guest", "build-host"]
 
 [tasks.rootfs]
-description = "Bake Alpine ARM64 rootfs.img with guest-agent, go/bun/uv, and ephemeral MITM Root CA"
+description = "Bake Alpine ARM64 ext4 rootfs.img (nobody 65534, ro rootfs, go/bun/uv, Root CA)"
 depends = ["build-guest"]
 run = """
 export PATH="/opt/homebrew/opt/e2fsprogs/sbin:$PATH"
@@ -139,7 +208,7 @@ export PATH="/opt/homebrew/opt/e2fsprogs/sbin:$PATH"
 """
 
 [tasks.ca-init]
-description = "Generate the persistent MITM Root CA under SANDBOX_WORK_DIR so rootfs can bake it"
+description = "Generate the persistent 30-day constrained MITM Root CA under SANDBOX_WORK_DIR"
 depends = ["build-host"]
 run = "./bin/sandboxd ca init --dir $SANDBOX_WORK_DIR"
 
@@ -148,29 +217,39 @@ description = "First-time setup: fetch kernel/initrd, build binaries, mint CA, a
 depends = ["fetch-kernel", "build", "ca-init", "rootfs"]
 
 [tasks.test]
-description = "Run all standalone Temporal testsuite, governance, baseliner, and hash-chain ledger tests"
-run = "go test -race -v ./..."
+description = "Run all unit, mTLS, Temporal testsuite, governance, baseliner, and hash-chain ledger tests"
+run = "go test -race -count=1 -v ./..."
 
 [tasks.audit-verify]
-description = "Verify cryptographic integrity of the SQLite tamper-evident audit ledger"
+description = "Verify SHA-256 hash chain, HMAC signatures, and witness tip of the SQLite audit ledger"
 run = "go run ./cmd/sandboxd audit verify --db $SANDBOX_DB_PATH"
 
 [tasks.policy-validate]
-description = "Validate active Cedar policy syntax and types against SandboxSchema"
-run = "go run ./cmd/sandboxd policy validate --policy $SANDBOX_POLICY_PATH"
+description = "Strictly validate Cedar policies (egress.cedar & baseline_allow_all.cedar) and mandatory forbid guardrails"
+run = "go run ./cmd/sandboxd policy validate --all"
 
 [tasks.policy-synthesize]
 description = "Generate candidate .cedar rules from recorded observations/violations for a profile"
 run = "go run ./cmd/sandboxd policy synthesize --db $SANDBOX_DB_PATH --profile ${PROFILE:-level2-coding-workers}"
 
 [tasks.policy-govern]
-description = "Start AdminPolicyGovernanceWorkflow for timed baseline expansion and rule selection"
+description = "Start AdminPolicyGovernanceWorkflow for an explicit workload PROFILE (required; wildcard '*' rejected)"
 run = """
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -z "${PROFILE:-}" || "$PROFILE" == "*" ]]; then
+  echo "ERROR: PROFILE must be explicitly provided (e.g. PROFILE=level2-coding-workers mise run policy-govern); wildcard '*' is rejected." >&2
+  exit 2
+fi
+workflow_id="policy-govern-${PROFILE}-$(date +%s)"
 temporal workflow start \
-  --task-queue $TEMPORAL_TASK_QUEUE \
+  --address "$TEMPORAL_ADDRESS" \
+  --namespace "$TEMPORAL_NAMESPACE" \
+  --task-queue "$TEMPORAL_TASK_QUEUE" \
   --type AdminPolicyGovernanceWorkflow \
-  --workflow-id "policy-govern-${PROFILE:-all}-$(date +%s)" \
-  --input "{\"target_profile\":\"${PROFILE:-*}\",\"require_window_approve\":true,\"observation_win\":900000000000,\"approval_timeout\":3600000000000,\"target_policy_file\":\"$SANDBOX_POLICY_PATH\"}"
+  --workflow-id "$workflow_id" \
+  --input "{\"target_profile\":\"${PROFILE}\",\"require_window_approve\":true,\"observation_win\":900000000000,\"approval_timeout\":3600000000000,\"target_policy_file\":\"${SANDBOX_POLICY_PATH}\"}"
+echo "Started AdminPolicyGovernanceWorkflow: workflow-id=${workflow_id} (namespace=${TEMPORAL_NAMESPACE}, profile=${PROFILE})"
 """
 
 [tasks.policy-reload]
@@ -180,31 +259,65 @@ run = "pkill -HUP -x sandboxd"
 [tasks.example-standalone]
 description = "Trigger Example 1 (single Go rate-limiter sandbox run) via Temporal CLI"
 run = """
+#!/usr/bin/env bash
+set -euo pipefail
+workflow_id="${WORKFLOW_ID:-run-standalone-001}"
 temporal workflow start \
-  --task-queue $TEMPORAL_TASK_QUEUE \
+  --address "$TEMPORAL_ADDRESS" \
+  --namespace "$TEMPORAL_NAMESPACE" \
+  --task-queue "$TEMPORAL_TASK_QUEUE" \
   --type SoftwareFactoryLevel2Workflow \
-  --workflow-id run-standalone-001 \
+  --workflow-id "$workflow_id" \
   --input-file examples/01-standalone-service/factory_run.json
 """
 
 [tasks.example-polyglot]
 description = "Trigger Example 2 (3-service Python uv + Bun TS + Go pipeline) via Temporal CLI"
 run = """
+#!/usr/bin/env bash
+set -euo pipefail
+workflow_id="${WORKFLOW_ID:-run-poly-001}"
 temporal workflow start \
-  --task-queue $TEMPORAL_TASK_QUEUE \
+  --address "$TEMPORAL_ADDRESS" \
+  --namespace "$TEMPORAL_NAMESPACE" \
+  --task-queue "$TEMPORAL_TASK_QUEUE" \
   --type PolyglotFactoryWorkflow \
-  --workflow-id run-poly-001 \
-  --input '"run-poly-001"'
+  --workflow-id "$workflow_id" \
+  --input "\"${workflow_id}\""
 """
 
 [tasks.dev]
-description = "Start local Temporal dev server and signed sandboxd control plane"
+description = "Start persistent loopback-bound local Temporal (127.0.0.1:7233, var/temporal.db) and signed sandboxd"
 depends = ["build-host"]
 run = """
-mkdir -p "$(dirname "$SANDBOX_DB_PATH")" "$SANDBOX_WORK_DIR"
-temporal server start-dev --headless &
-TRAP_PID=$!
-trap "kill $TRAP_PID 2>/dev/null || true" EXIT
-sleep 2
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p "$(dirname "$SANDBOX_DB_PATH")" "$(dirname "$SANDBOX_STATE_PATH")" "$SANDBOX_WORK_DIR"
+TEMPORAL_DB="{{config_root}}/var/temporal.db"
+TEMPORAL_PID=""
+cleanup() {
+  if [[ -n "$TEMPORAL_PID" ]] && kill -0 "$TEMPORAL_PID" 2>/dev/null; then
+    kill "$TEMPORAL_PID" 2>/dev/null || true
+    wait "$TEMPORAL_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+temporal server start-dev \
+  --ip 127.0.0.1 \
+  --port 7233 \
+  --namespace "$TEMPORAL_NAMESPACE" \
+  --db-filename "$TEMPORAL_DB" \
+  --headless &
+TEMPORAL_PID=$!
+for _ in $(seq 1 30); do
+  if temporal operator namespace describe "$TEMPORAL_NAMESPACE" --address "$TEMPORAL_ADDRESS" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
 ./bin/sandboxd
 """
+
+[tasks.demo]
+description = "Start the DataStar step-by-step presenter deck & live SSE demo server (http://127.0.0.1:8765)"
+run = "go run ./cmd/demo --addr 127.0.0.1:8765"

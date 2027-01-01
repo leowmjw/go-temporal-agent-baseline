@@ -4,14 +4,28 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
 
 	"github.com/leow/agentbaseline/internal/audit"
 	"github.com/leow/agentbaseline/internal/policy"
 )
 
+var defaultPolicyFiles = []string{
+	"policy/egress.cedar",
+	"policy/baseline_allow_all.cedar",
+}
+
 // runPolicyCLI implements `sandboxd policy <validate|synthesize>`.
 func runPolicyCLI(args []string) int {
+	return runPolicyCLIWithOutput(args, os.Stdout)
+}
+
+func runPolicyCLIWithOutput(args []string, out io.Writer) int {
+	if out == nil {
+		out = io.Discard
+	}
 	if len(args) == 0 {
 		slog.Error("usage: sandboxd policy <validate|synthesize>")
 		return 2
@@ -20,17 +34,36 @@ func runPolicyCLI(args []string) int {
 	case "validate":
 		fs := flag.NewFlagSet("policy validate", flag.ContinueOnError)
 		pol := fs.String("policy", "", "path to .cedar policy file")
+		all := fs.Bool("all", false, "strictly validate both policy/egress.cedar and policy/baseline_allow_all.cedar")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *pol == "" {
-			*pol = getenv("SANDBOX_POLICY_PATH", "policy/egress.cedar")
+		policyFlagSet := false
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "policy" {
+				policyFlagSet = true
+			}
+		})
+
+		var targets []string
+		if policyFlagSet && *pol != "" {
+			targets = []string{*pol}
+		} else if *all {
+			targets = append([]string(nil), defaultPolicyFiles...)
+		} else if *pol != "" {
+			targets = []string{*pol}
+		} else {
+			targets = []string{getenv("SANDBOX_POLICY_PATH", "policy/egress.cedar")}
 		}
-		if err := policy.ValidatePolicyFile(*pol); err != nil {
-			slog.Error("policy invalid", "policy", *pol, "error", err)
-			return 1
+
+		for _, path := range targets {
+			if err := policy.ValidatePolicyFileStrict(path); err != nil {
+				slog.Error("policy invalid (strict schema + mandatory forbid guardrails)", "policy", path, "error", err)
+				fmt.Fprintf(out, "policy invalid: %s: %v\n", path, err)
+				return 1
+			}
+			fmt.Fprintf(out, "policy valid (strict + guardrails): %s\n", path)
 		}
-		fmt.Println("policy valid:", *pol)
 		return 0
 
 	case "synthesize":

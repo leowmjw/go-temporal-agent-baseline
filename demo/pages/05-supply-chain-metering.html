@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Page 5: Verified Rootfs &amp; LLM Budgets — AgentBaseline Level 2 Presenter</title>
+  <link rel="stylesheet" href="/assets/theme.css" />
+  <script type="module" src="/assets/datastar.js"></script>
+</head>
+<body
+  data-signals="{_notes: false, _tokensUsed: 45000, _tokenLimit: 120000, _lastNote: 'Ready — click a button to simulate LLM token metering and hard cutoff.', running: false, lastAction: '', lastStatus: 'IDLE', lastDurationMs: 0, prevUrl: '/page/4', nextUrl: '/page/6'}"
+  data-on:keydown__window="if (!evt.target || !evt.target.matches || !evt.target.matches('input,textarea,select')) { if (evt.key === 'ArrowRight' && $nextUrl) window.location.href = $nextUrl; else if (evt.key === 'ArrowLeft' && $prevUrl) window.location.href = $prevUrl; else if (evt.key === 'n' || evt.key === 'N') $_notes = !$_notes; }"
+>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">AgentBaseline L2</span>
+      <span>Verified Rootfs &amp; LLM Budgets</span>
+    </div>
+    <div class="topbar-right">
+      <nav class="page-pills" aria-label="Demo pages">
+        <a class="pill" href="/" title="4-Boundary Architecture">0</a>
+        <a class="pill" href="/page/1" title="Networkless MicroVMs &amp; SBX2">1</a>
+        <a class="pill" href="/page/2" title="MITM Proxy &amp; Temporal Lockdown">2</a>
+        <a class="pill" href="/page/3" title="Discovery → Enforce &amp; Guardrails">3</a>
+        <a class="pill" href="/page/4" title="Secretless Guests &amp; Broker">4</a>
+        <a class="pill active" href="/page/5" title="Verified Rootfs &amp; LLM Budgets">5</a>
+        <a class="pill" href="/page/6" title="Durable Workflows &amp; Governance">6</a>
+        <a class="pill" href="/page/7" title="HMAC Ledger &amp; Honeycomb">7</a>
+        <a class="pill" href="/page/8" title="End-to-End Demo &amp; Wrap-Up">8</a>
+      </nav>
+      <button class="btn btn-sm" type="button" data-on:click="$_notes = !$_notes">
+        <span data-text="$_notes ? 'Hide Notes (N)' : 'Presenter Notes (N)'">Presenter Notes (N)</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="slide">
+    <div class="eyebrow">Page 5 · Boundary 3 (Supply Chain &amp; Spend)</div>
+    <h1>Verified Supply Chain &amp; Durable LLM Token / Cost Budgets</h1>
+    <p class="subtitle">Kernel, Alpine APKs, and polyglot runtimes are cryptographically verified at build time, registries are profile-scoped, and per-sandbox LLM token &amp; cost ceilings are reserved atomically and persisted in SQLite.</p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Interactive LLM Budget Reservation &amp; Metering Demo</h3>
+        <p>Simulate concurrent LLM calls against a persistent <code>BudgetTracker</code> (<code>TokenLimit = 120,000</code>, OpenAI + Anthropic SSE metered in <code>var/state.db</code>):</p>
+        <div class="terminal-header">
+          <span>Tokens Spent</span>
+          <strong><span data-text="$_tokensUsed">45000</span> / <span data-text="$_tokenLimit">120000</span></strong>
+        </div>
+        <div class="meter-track">
+          <div class="meter-fill" data-class:warn="$_tokensUsed >= 80000 && $_tokensUsed < $_tokenLimit" data-class:full="$_tokensUsed >= $_tokenLimit" data-attr:style="'width: ' + Math.min(100, Math.round(($_tokensUsed / $_tokenLimit) * 100)) + '%'"></div>
+        </div>
+        <div class="btn-row" style="margin-top:0.6rem;">
+          <button type="button" class="btn btn-sm" data-on:click="if ($_tokensUsed >= $_tokenLimit) { $_lastNote = '403 FORBIDDEN: token/cost budget exceeded (blocked before upstream!)'; } else { $_tokensUsed = Math.min($_tokenLimit, $_tokensUsed + 28000); $_lastNote = $_tokensUsed >= $_tokenLimit ? '403 NEXT CALL BLOCKED: hard budget ceiling reached & persisted in var/state.db!' : '200 OK: ReserveRequest ok → OpenAI/Anthropic SSE metered (+28,000 tokens)'; }">+28k Tokens (LLM Call)</button>
+          <button type="button" class="btn btn-sm" data-on:click="if ($_tokensUsed >= $_tokenLimit) { $_lastNote = '403 FORBIDDEN: Anthropic /v1/messages blocked (TokensIn preserved across message_start + message_delta)'; } else { $_tokensUsed = Math.min($_tokenLimit, $_tokensUsed + 50000); $_lastNote = '200 OK: Anthropic SSE metered (+50,000 tokens, TokensIn preserved!)'; }">+50k Anthropic SSE</button>
+          <button type="button" class="btn btn-sm" data-on:click="$_tokensUsed = 45000; $_lastNote = 'Reset to 45,000 tokens (survives daemon restart via var/state.db).'">Reset</button>
+        </div>
+        <div class="verdict" data-class:allow="$_tokensUsed < $_tokenLimit" data-class:deny="$_tokensUsed >= $_tokenLimit">
+          <span data-text="$_lastNote">Ready — click a button to simulate LLM token metering and hard cutoff.</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>End-to-End Supply Chain Controls</h3>
+        <ul class="clean-list">
+          <li><strong>Verified Rootfs Build:</strong> <code>fetch_kernel.sh</code> and <code>build_rootfs.sh</code> enforce fail-closed SHA-256 checks on Alpine ISO, minirootfs, Go, Bun (musl), and uv, plus RSA-4096 + SHA-1 + SHA-256 verification of all 36 Alpine APK packages.</li>
+          <li><strong>Scoped Registry Policies:</strong> <code>profile-go-api</code> → <code>proxy.golang.org</code> + <code>sum.golang.org</code>; <code>profile-bun-ts</code> → <code>registry.npmjs.org</code>; <code>profile-python-uv</code> → <code>pypi.org</code> + <code>files.pythonhosted.org</code>.</li>
+          <li><strong>No Gzip / Non-JSON Bypass:</strong> Proxy strips <code>Accept-Encoding</code> and inspects LLM hosts even on non-JSON <code>Content-Type</code>, so budgets and GenAI spans cannot be bypassed.</li>
+          <li><strong>No Burst Overshoot &amp; Crash-Safe:</strong> <code>ReserveRequest</code> accounts for concurrent in-flight calls; budgets persist in <code>var/state.db</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <section class="card" style="margin-top: 1.1rem;">
+      <div class="terminal-header">
+        <strong>Live System Verification (DataStar SSE → Local Repo)</strong>
+        <div class="btn-row">
+          <span class="badge badge-info" data-show="$running" style="display: none;">Running live command…</span>
+          <span class="badge" data-class:badge-allow="$lastStatus === 'PASS'" data-class:badge-deny="$lastStatus === 'FAIL'" data-class:badge-warn="$lastStatus === 'WARN'" data-class:badge-info="$lastStatus === 'IDLE'" data-text="$lastStatus + ($lastDurationMs ? ' (' + $lastDurationMs + 'ms)' : '')">IDLE</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-on:click="@post('/api/action/run-state-tests')" data-indicator:running" data-attr:disabled="$running">Run Live State &amp; Storage Tests (-race)</button>
+        <a class="btn" href="/page/6">Next: Temporal &amp; mTLS →</a>
+      </div>
+      <div id="live-output" class="terminal-box" style="color: var(--text-muted);">Click "Run Live State &amp; Storage Tests" to verify persistent SQLite budgets, multi-lease baseline windows, and APFS CoW orphan cleanup live.</div>
+    </section>
+
+    <aside class="notes-drawer" data-show="$_notes" style="display: none;">
+      <h3>Presenter Talking Points &amp; Terminal Commands — Page 5</h3>
+      <ul class="clean-list">
+        <li><strong>Say:</strong> "Supply chain isn't just locking down registries — it starts at rootfs build with verified SHA-256 and RSA-signed Alpine packages, continues with profile-scoped registry egress including checksum databases like <code>sum.golang.org</code>, and caps runaway agent LLM spend with atomic, persistent SQLite budgets."</li>
+        <li><strong>Click:</strong> Click <em>+28k Tokens</em> and <em>+50k Anthropic SSE</em> to demonstrate hitting the hard <code>403</code> ceiling, then run the live state &amp; storage tests.</li>
+        <li><strong>Run in Terminal 2:</strong> <code>go test -race -v ./internal/state/... ./internal/storage/...</code></li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer class="navbar-bottom">
+    <div><a class="btn" href="/page/4">← Page 4: 4. Credentials</a></div>
+    <div class="kbd-hint"><strong>Concept 5 of 8 · 5. Supply Chain</strong> &nbsp;·&nbsp; <span class="kbd">←</span> <span class="kbd">→</span> pages &nbsp;·&nbsp; <span class="kbd">N</span> notes</div>
+    <div><a class="btn btn-primary" href="/page/6">Page 6: 6. Temporal &amp; mTLS →</a></div>
+  </footer>
+</body>
+</html>

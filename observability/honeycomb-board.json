@@ -1,50 +1,173 @@
 {
   "name": "AgentBaseline Level 2 — Secure Software Factory",
-  "description": "Wide-event SLIs for sandbox, network, supply-chain and identity boundaries of the vz/v4 microVM control plane.",
+  "description": "Wide-event SLIs for sandbox, network, supply-chain, policy, identity, and GenAI boundaries of the vz/v4 microVM control plane.",
+  "service_name": "agentbaseline-sandboxd",
+  "notes": "Design specification for recreating queries in the Honeycomb UI or adapting via the Honeycomb API. Honeycomb routes traces by service.name.",
   "queries": [
     {
       "name": "Egress decisions by mode",
+      "description": "Outbound MITM proxy decisions broken down by enforcement mode, policy profile, and target host.",
+      "visualization": "table",
+      "emitted_columns": [
+        "boundary",
+        "policy.decision",
+        "policy.profile",
+        "http.host",
+        "http.method",
+        "http.path",
+        "run_id",
+        "sandbox_id",
+        "trace_id",
+        "span_id",
+        "audit.seq",
+        "audit.hash"
+      ],
       "query": {
-        "breakdowns": ["policy.decision", "policy.profile"],
-        "calculations": [{"op": "COUNT"}],
-        "filters": [{"column": "boundary", "op": "=", "value": "network"}],
+        "breakdowns": ["policy.decision", "policy.profile", "http.host"],
+        "calculations": [
+          {"op": "COUNT"}
+        ],
+        "filters": [
+          {"column": "boundary", "op": "=", "value": "network"}
+        ],
+        "orders": [
+          {"column": "COUNT", "op": "descending"}
+        ],
         "time_range": 3600
       }
     },
     {
       "name": "VM claim latency",
+      "description": "Warm-pool microVM claim latency distribution (P99 and average duration_ms) by policy profile and error state.",
+      "visualization": "heatmap",
+      "visualizations": ["heatmap", "chart"],
+      "emitted_columns": [
+        "name",
+        "boundary",
+        "run_id",
+        "sandbox_id",
+        "policy.profile",
+        "duration_ms",
+        "error"
+      ],
       "query": {
-        "breakdowns": [],
-        "calculations": [{"op": "P99", "column": "duration_ms"}],
-        "filters": [{"column": "name", "op": "=", "value": "vm_claim"}],
+        "breakdowns": ["policy.profile", "error"],
+        "calculations": [
+          {"op": "P99", "column": "duration_ms"},
+          {"op": "AVG", "column": "duration_ms"},
+          {"op": "COUNT"}
+        ],
+        "filters": [
+          {"column": "name", "op": "=", "value": "vm_claim"}
+        ],
+        "orders": [
+          {"column": "P99", "column_name": "duration_ms", "op": "descending"}
+        ],
+        "chart_type": "heatmap",
         "time_range": 3600
       }
     },
     {
       "name": "LLM token & cost burn",
+      "description": "Metered LLM input/output token totals and micro-USD spend grouped by provider, model, and conversation (run) ID.",
+      "visualization": "chart",
+      "emitted_columns": [
+        "gen_ai.operation.name",
+        "gen_ai.provider.name",
+        "gen_ai.request.model",
+        "gen_ai.conversation.id",
+        "gen_ai.usage.input_tokens",
+        "gen_ai.usage.output_tokens",
+        "agentbaseline.cost_micro_usd",
+        "policy.decision"
+      ],
       "query": {
-        "breakdowns": ["gen_ai.request.model", "gen_ai.conversation.id"],
+        "breakdowns": [
+          "gen_ai.provider.name",
+          "gen_ai.request.model",
+          "gen_ai.conversation.id"
+        ],
         "calculations": [
           {"op": "SUM", "column": "gen_ai.usage.input_tokens"},
           {"op": "SUM", "column": "gen_ai.usage.output_tokens"},
-          {"op": "SUM", "column": "agentbaseline.cost_micro_usd"}
+          {"op": "SUM", "column": "agentbaseline.cost_micro_usd"},
+          {"op": "COUNT"}
+        ],
+        "filters": [
+          {"column": "gen_ai.operation.name", "op": "=", "value": "chat"}
+        ],
+        "orders": [
+          {"column": "SUM", "column_name": "agentbaseline.cost_micro_usd", "op": "descending"}
         ],
         "time_range": 86400
       }
     },
     {
       "name": "Baseline expansion windows",
+      "description": "Default-denied outbound calls temporarily allowed during approved TTL-bounded baseline expansion windows.",
+      "visualization": "table",
+      "emitted_columns": [
+        "boundary",
+        "policy.decision",
+        "policy.profile",
+        "http.host",
+        "http.method",
+        "run_id",
+        "sandbox_id",
+        "audit.seq"
+      ],
       "query": {
-        "breakdowns": ["policy.profile"],
-        "calculations": [{"op": "COUNT"}],
-        "filters": [{"column": "policy.decision", "op": "=", "value": "baseline_expand"}],
+        "breakdowns": ["policy.profile", "http.host", "http.method"],
+        "calculations": [
+          {"op": "COUNT"}
+        ],
+        "filters": [
+          {"column": "policy.decision", "op": "=", "value": "baseline_expand"}
+        ],
+        "orders": [
+          {"column": "COUNT", "op": "descending"}
+        ],
         "time_range": 86400
+      }
+    },
+    {
+      "name": "Policy & identity denials",
+      "description": "Blocked egress and credential-identity events across enforce_deny, enforce_forbid, and identity_deny outcomes.",
+      "visualization": "table",
+      "emitted_columns": [
+        "boundary",
+        "policy.decision",
+        "policy.profile",
+        "http.host",
+        "http.method",
+        "reason",
+        "run_id",
+        "sandbox_id",
+        "audit.seq"
+      ],
+      "query": {
+        "breakdowns": ["boundary", "policy.decision", "policy.profile", "http.host"],
+        "calculations": [
+          {"op": "COUNT"}
+        ],
+        "filters": [
+          {
+            "column": "policy.decision",
+            "op": "in",
+            "value": ["enforce_deny", "enforce_forbid", "identity_deny"]
+          }
+        ],
+        "orders": [
+          {"column": "COUNT", "op": "descending"}
+        ],
+        "time_range": 3600
       }
     }
   ],
   "slos": [
     {
       "name": "VM claim < 10ms",
+      "description": "99% of warm-pool microVM claims complete in under 10 milliseconds.",
       "sli": "duration_ms",
       "filter": {"column": "name", "op": "=", "value": "vm_claim"},
       "target": 0.99,

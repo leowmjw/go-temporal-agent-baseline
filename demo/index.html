@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Page 0: 4-Boundary Architecture — AgentBaseline Level 2 Presenter</title>
+  <link rel="stylesheet" href="/assets/theme.css" />
+  <script type="module" src="/assets/datastar.js"></script>
+</head>
+<body
+  data-signals="{_notes: false, boundary: 'sandbox', running: false, lastAction: '', lastStatus: 'IDLE', lastDurationMs: 0, prevUrl: '', nextUrl: '/page/1'}"
+  data-on:keydown__window="if (!evt.target || !evt.target.matches || !evt.target.matches('input,textarea,select')) { if (evt.key === 'ArrowRight' && $nextUrl) window.location.href = $nextUrl; else if (evt.key === 'ArrowLeft' && $prevUrl) window.location.href = $prevUrl; else if (evt.key === 'n' || evt.key === 'N') $_notes = !$_notes; }"
+>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">AgentBaseline L2</span>
+      <span>4-Boundary Architecture</span>
+    </div>
+    <div class="topbar-right">
+      <nav class="page-pills" aria-label="Demo pages">
+        <a class="pill active" href="/" title="4-Boundary Architecture">0</a>
+        <a class="pill" href="/page/1" title="Networkless MicroVMs &amp; SBX2">1</a>
+        <a class="pill" href="/page/2" title="MITM Proxy &amp; Temporal Lockdown">2</a>
+        <a class="pill" href="/page/3" title="Discovery → Enforce &amp; Guardrails">3</a>
+        <a class="pill" href="/page/4" title="Secretless Guests &amp; Broker">4</a>
+        <a class="pill" href="/page/5" title="Verified Rootfs &amp; LLM Budgets">5</a>
+        <a class="pill" href="/page/6" title="Durable Workflows &amp; Governance">6</a>
+        <a class="pill" href="/page/7" title="HMAC Ledger &amp; Honeycomb">7</a>
+        <a class="pill" href="/page/8" title="End-to-End Demo &amp; Wrap-Up">8</a>
+      </nav>
+      <button class="btn btn-sm" type="button" data-on:click="$_notes = !$_notes">
+        <span data-text="$_notes ? 'Hide Notes (N)' : 'Presenter Notes (N)'">Presenter Notes (N)</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="slide">
+    <div class="eyebrow">Page 0 · Executive Overview</div>
+    <h1>Secure Software Factory — AgentBaseline Level 2</h1>
+    <p class="subtitle">Run untrusted polyglot coding agents (Go, Bun/TS, Python/uv) inside networkless Apple Silicon Linux microVMs with Cedar-enforced egress, host-only credentials, Temporal orchestration, and a tamper-evident audit trail.</p>
+
+    <div class="grid-4">
+      <div class="card" data-class:highlight="$boundary === 'sandbox'" style="cursor: pointer;" data-on:click="$boundary = 'sandbox'">
+        <span class="badge badge-info">Boundary 1</span>
+        <h3 style="margin-top:0.45rem;">Sandbox</h3>
+        <p>Zero-NIC <code>vz/v4</code> Linux microVMs, <code>nobody</code> (65534), <code>NoNewPrivs</code>, read-only rootfs, framed <code>SBX2</code> exec.</p>
+      </div>
+      <div class="card" data-class:highlight="$boundary === 'network'" style="cursor: pointer;" data-on:click="$boundary = 'network'">
+        <span class="badge badge-allow">Boundary 2</span>
+        <h3 style="margin-top:0.45rem;">Network &amp; Policy</h3>
+        <p><code>AF_VSOCK:8080</code> → Host MITM proxy, SSRF/DNS-rebinding dialer, Temporal egress lockdown, two-phase Cedar lifecycle.</p>
+      </div>
+      <div class="card" data-class:highlight="$boundary === 'supply'" style="cursor: pointer;" data-on:click="$boundary = 'supply'">
+        <span class="badge badge-purple">Boundary 3</span>
+        <h3 style="margin-top:0.45rem;">Supply Chain &amp; Spend</h3>
+        <p>SHA-256 &amp; RSA verified rootfs, scoped registries, durable SQLite token &amp; micro-USD budgets with atomic reservation.</p>
+      </div>
+      <div class="card" data-class:highlight="$boundary === 'identity'" style="cursor: pointer;" data-on:click="$boundary = 'identity'">
+        <span class="badge badge-warn">Boundary 4</span>
+        <h3 style="margin-top:0.45rem;">Identity &amp; Audit</h3>
+        <p>Host-only real secrets, fail-closed scoped broker, Temporal mTLS authz, HMAC-signed SQLite ledger + Honeycomb OTel.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 1rem;">
+      <div class="terminal-header">
+        <strong>Active Boundary Deep-Dive (Click any boundary card above)</strong>
+        <span class="badge badge-info" data-text="'Selected: ' + $boundary.toUpperCase()">Selected: SANDBOX</span>
+      </div>
+      <div class="flow" data-show="$boundary === 'sandbox'">
+        <div class="flow-step"><strong>Untrusted Agent</strong><span>Go / Bun / Python in guest as <code>nobody</code> (65534)</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>VirtioSocketDevice</strong><span>Zero NICs · <code>vsock:9000</code> framed <code>SBX2</code> + <code>vsock:8080</code></span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>Host WarmPool</strong><span>Host-minted ID · <code>__sbx_ping__</code> readiness · APFS CoW wipe</span></div>
+      </div>
+      <div class="flow" data-show="$boundary === 'network'" style="display:none;">
+        <div class="flow-step"><strong>Guest 127.0.0.1:8080</strong><span>Only path out of networkless microVM</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>MITM + SafeDialer</strong><span>Pre-200 port/host check · DNS rebinding blocked · Temporal blocked</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>Cedar PolicyRuntime</strong><span>Scoped discovery → default-deny enforce · hard forbid guardrails</span></div>
+      </div>
+      <div class="flow" data-show="$boundary === 'supply'" style="display:none;">
+        <div class="flow-step"><strong>Verified Rootfs</strong><span>SHA-256 kernel/runtimes · RSA+SHA Alpine APKs</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>Scoped Registries</strong><span>Go + sum.golang.org · npm · PyPI + files.pythonhosted.org</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>Budget Tracker</strong><span>Persistent SQLite limits · atomic ReserveRequest · SSE metering</span></div>
+      </div>
+      <div class="flow" data-show="$boundary === 'identity'" style="display:none;">
+        <div class="flow-step"><strong>Guest Dummy Tokens</strong><span>Per-run <code>sbx_dummy_*</code> only · real secrets never enter VM</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>CredentialBroker</strong><span>Scoped (host, method, path) · fail-closed on mismatch</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-step"><strong>HMAC Audit + OTel</strong><span><code>audit_log</code> + <code>.witness</code> tip · Honeycomb wide events</span></div>
+      </div>
+    </div>
+
+    <section class="card" style="margin-top: 1.1rem;">
+      <div class="terminal-header">
+        <strong>Live System Verification (DataStar SSE → Local Repo)</strong>
+        <div class="btn-row">
+          <span class="badge badge-info" data-show="$running" style="display: none;">Running live command…</span>
+          <span class="badge" data-class:badge-allow="$lastStatus === 'PASS'" data-class:badge-deny="$lastStatus === 'FAIL'" data-class:badge-warn="$lastStatus === 'WARN'" data-class:badge-info="$lastStatus === 'IDLE'" data-text="$lastStatus + ($lastDurationMs ? ' (' + $lastDurationMs + 'ms)' : '')">IDLE</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-on:click="@post('/api/action/doctor')" data-indicator:running" data-attr:disabled="$running">Run Host Doctor Check</button>
+        <a class="btn" href="/page/1">Begin Walkthrough: Page 1 →</a>
+      </div>
+      <div id="live-output" class="terminal-box" style="color: var(--text-muted);">Click "Run Host Doctor Check" to stream live <code>doctor</code> output via DataStar Server-Sent Events (or run <code>mise run doctor</code> in Terminal 2).</div>
+    </section>
+
+    <aside class="notes-drawer" data-show="$_notes" style="display: none;">
+      <h3>Presenter Talking Points &amp; Terminal Commands — Page 0</h3>
+      <ul class="clean-list">
+        <li><strong>Say:</strong> "Today we're walking through AgentBaseline Level 2 — a pure-Go control plane on Apple Silicon that runs untrusted coding agents inside networkless Linux microVMs, enforces every boundary deterministically, and records a cryptographic audit chain."</li>
+        <li><strong>Click:</strong> Click each of the 4 boundary cards on screen to show how Sandbox, Network/Policy, Supply Chain, and Identity/Audit fit together, then click <strong>Run Host Doctor Check</strong>.</li>
+        <li><strong>Run in Terminal 2:</strong> <code>mise run doctor</code></li>
+        <li><strong>Advance:</strong> Press <span class="kbd">→</span> to move to Page 1 (Sandbox Isolation).</li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer class="navbar-bottom">
+    <div><span class="kbd-hint">Start of deck · Use <span class="kbd">→</span> to advance</span></div>
+    <div class="kbd-hint"><strong>Overview · 0 / 8</strong> &nbsp;·&nbsp; <span class="kbd">←</span> <span class="kbd">→</span> pages &nbsp;·&nbsp; <span class="kbd">N</span> notes</div>
+    <div><a class="btn btn-primary" href="/page/1">Page 1: 1. Sandbox →</a></div>
+  </footer>
+</body>
+</html>

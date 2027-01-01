@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Page 3: Discovery → Enforce &amp; Guardrails — AgentBaseline Level 2 Presenter</title>
+  <link rel="stylesheet" href="/assets/theme.css" />
+  <script type="module" src="/assets/datastar.js"></script>
+</head>
+<body
+  data-signals="{_notes: false, _phase: 'enforce', _reqCase: 'go_sum', running: false, lastAction: '', lastStatus: 'IDLE', lastDurationMs: 0, prevUrl: '/page/2', nextUrl: '/page/4'}"
+  data-on:keydown__window="if (!evt.target || !evt.target.matches || !evt.target.matches('input,textarea,select')) { if (evt.key === 'ArrowRight' && $nextUrl) window.location.href = $nextUrl; else if (evt.key === 'ArrowLeft' && $prevUrl) window.location.href = $prevUrl; else if (evt.key === 'n' || evt.key === 'N') $_notes = !$_notes; }"
+>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">AgentBaseline L2</span>
+      <span>Discovery → Enforce &amp; Guardrails</span>
+    </div>
+    <div class="topbar-right">
+      <nav class="page-pills" aria-label="Demo pages">
+        <a class="pill" href="/" title="4-Boundary Architecture">0</a>
+        <a class="pill" href="/page/1" title="Networkless MicroVMs &amp; SBX2">1</a>
+        <a class="pill" href="/page/2" title="MITM Proxy &amp; Temporal Lockdown">2</a>
+        <a class="pill active" href="/page/3" title="Discovery → Enforce &amp; Guardrails">3</a>
+        <a class="pill" href="/page/4" title="Secretless Guests &amp; Broker">4</a>
+        <a class="pill" href="/page/5" title="Verified Rootfs &amp; LLM Budgets">5</a>
+        <a class="pill" href="/page/6" title="Durable Workflows &amp; Governance">6</a>
+        <a class="pill" href="/page/7" title="HMAC Ledger &amp; Honeycomb">7</a>
+        <a class="pill" href="/page/8" title="End-to-End Demo &amp; Wrap-Up">8</a>
+      </nav>
+      <button class="btn btn-sm" type="button" data-on:click="$_notes = !$_notes">
+        <span data-text="$_notes ? 'Hide Notes (N)' : 'Presenter Notes (N)'">Presenter Notes (N)</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="slide">
+    <div class="eyebrow">Page 3 · Boundary 2 (Policy Lifecycle)</div>
+    <h1>Two-Phase Cedar Policy Lifecycle &amp; Mandatory Hard Guardrails</h1>
+    <p class="subtitle">Low-friction scoped discovery promotes into strict default-deny enforcement. Every policy reload and promotion enforces strict <code>SandboxSchema</code> validation plus live Cedar probes verifying <code>forbid</code> guardrails were never stripped.</p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Interactive Cedar Decision Matrix</h3>
+        <div class="toggle-row">
+          <span>Active Phase</span>
+          <div class="seg-group" style="margin:0;">
+            <button type="button" class="seg-btn" data-class:active="$_phase === 'discovery'" data-on:click="$_phase = 'discovery'">1. Scoped Discovery</button>
+            <button type="button" class="seg-btn" data-class:active="$_phase === 'enforce'" data-on:click="$_phase = 'enforce'">2. Default-Deny Enforce</button>
+            <button type="button" class="seg-btn" data-class:active="$_phase === 'expand'" data-on:click="$_phase = 'expand'">3. Timed Baseline Expand</button>
+          </div>
+        </div>
+        <div style="margin-top:0.75rem;">
+          <span style="font-size:0.82rem; color:var(--text-muted); font-family:var(--font-mono);">TEST REQUEST:</span>
+          <div class="seg-group">
+            <button type="button" class="seg-btn" data-class:active="$_reqCase === 'go_sum'" data-on:click="$_reqCase = 'go_sum'">profile-go-api GET sum.golang.org</button>
+            <button type="button" class="seg-btn" data-class:active="$_reqCase === 'evil'" data-on:click="$_reqCase = 'evil'">GET evil.attacker.com</button>
+            <button type="button" class="seg-btn" data-class:active="$_reqCase === 'imds'" data-on:click="$_reqCase = 'imds'">GET 169.254.169.254</button>
+            <button type="button" class="seg-btn" data-class:active="$_reqCase === 'del'" data-on:click="$_reqCase = 'del'">DELETE api.github.com</button>
+          </div>
+        </div>
+
+        <div class="verdict allow" data-show="$_reqCase === 'go_sum'">
+          <strong>ALLOW — <span data-text="$_phase === 'discovery' ? 'baseline_allow (recorded in egress_violations)' : ($_phase === 'enforce' ? 'permitted (egress.cedar permit-go-module-proxy)' : 'baseline_allow (explicit permit matched)')"></span></strong>
+        </div>
+        <div data-show="$_reqCase === 'evil'" style="display:none;">
+          <div class="verdict deny" data-show="$_phase === 'discovery'"><strong>DENY — enforce_deny:</strong> Scoped discovery (<code>baseline_allow_all.cedar</code>) ONLY permits approved registries/LLMs/GitHub — never arbitrary internet domains!</div>
+          <div class="verdict deny" data-show="$_phase === 'enforce'"><strong>DENY — enforce_deny (403):</strong> Default-deny blocks unpromoted host <code>evil.attacker.com</code>.</div>
+          <div class="verdict warn" data-show="$_phase === 'expand'"><strong>ALLOW (TEMPORARY LEASE) — baseline_expand:</strong> Allowed ONLY for this profile inside an admin-approved, TTL-bounded window; recorded for operator cherry-pick. (Loopback/Temporal/IMDS remain blocked even here!)</div>
+        </div>
+        <div class="verdict deny" data-show="$_reqCase === 'imds'" style="display:none;">
+          <strong>HARD FORBID — enforce_forbid (403):</strong> <code>@id("forbid-imds")</code> blocks in Discovery, Enforce, AND Timed Baseline Expansion!
+        </div>
+        <div class="verdict deny" data-show="$_reqCase === 'del'" style="display:none;">
+          <strong>HARD FORBID — enforce_forbid (403):</strong> <code>@id("forbid-delete")</code> blocks in Discovery, Enforce, AND Timed Baseline Expansion!
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Fail-Closed Policy Engineering</h3>
+        <ul class="clean-list">
+          <li><strong>Strict Schema Validation:</strong> <code>SandboxSchema</code> covers <code>GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS</code> and validates strictly (no <code>WithPermissive()</code>).</li>
+          <li><strong>Live Guardrail Probes:</strong> <code>HasRequiredGuardrails</code> evaluates live Cedar probes (IMDS, trailing-dot IMDS, cloud metadata, loopback/Temporal, <code>DELETE</code>) on startup, <code>SIGHUP</code> reload, and promotion — stripping a <code>forbid</code> rule fails closed.</li>
+          <li><strong>Scoped Rules:</strong> Enforced <code>egress.cedar</code> pins <code>principal.profile</code>, <code>context.tls == true</code>, <code>context.host</code>, API <code>context.path</code>, and required transitive hosts (<code>sum.golang.org</code>, <code>files.pythonhosted.org</code>).</li>
+          <li><strong>No Fail-Open on Errors:</strong> Any Cedar runtime <code>diag.Errors</code> denies (<code>403 enforce_deny</code>) even inside a baseline window.</li>
+          <li><strong>Atomic Hot-Reload:</strong> <code>SIGHUP</code> validates strictly and swaps <code>atomic.Pointer[cedar.PolicySet]</code>; promotions write via temp + <code>fsync</code> + <code>rename</code> pinned strictly to <code>egress.cedar</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <section class="card" style="margin-top: 1.1rem;">
+      <div class="terminal-header">
+        <strong>Live System Verification (DataStar SSE → Local Repo)</strong>
+        <div class="btn-row">
+          <span class="badge badge-info" data-show="$running" style="display: none;">Running live command…</span>
+          <span class="badge" data-class:badge-allow="$lastStatus === 'PASS'" data-class:badge-deny="$lastStatus === 'FAIL'" data-class:badge-warn="$lastStatus === 'WARN'" data-class:badge-info="$lastStatus === 'IDLE'" data-text="$lastStatus + ($lastDurationMs ? ' (' + $lastDurationMs + 'ms)' : '')">IDLE</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-on:click="@post('/api/action/policy-validate')" data-indicator:running" data-attr:disabled="$running">Run Strict Policy Validate (--all)</button>
+        <button class="btn" type="button" data-on:click="@post('/api/action/run-policy-tests')" data-indicator:running" data-attr:disabled="$running">Run Live Cedar &amp; Baseliner Tests</button>
+        <a class="btn" href="/page/4">Next: Credential Broker →</a>
+      </div>
+      <div id="live-output" class="terminal-box" style="color: var(--text-muted);">Click "Run Strict Policy Validate (--all)" to run live strict schema + mandatory hard-guardrail probes on both Cedar policy files.</div>
+    </section>
+
+    <aside class="notes-drawer" data-show="$_notes" style="display: none;">
+      <h3>Presenter Talking Points &amp; Terminal Commands — Page 3</h3>
+      <ul class="clean-list">
+        <li><strong>Say:</strong> "Discovery doesn't mean opening the whole internet — <code>baseline_allow_all.cedar</code> scopes discovery to approved package registries and LLM providers while hard <code>forbid</code> guardrails never turn off. And our validator runs live Cedar probes so nobody can accidentally <code>SIGHUP</code>-reload a policy that dropped IMDS or Temporal blocks."</li>
+        <li><strong>Click:</strong> Toggle Discovery / Enforce / Timed Expand against <code>evil.attacker.com</code> and <code>169.254.169.254</code>, then click <strong>Run Strict Policy Validate (--all)</strong>.</li>
+        <li><strong>Run in Terminal 2:</strong> <code>mise run policy-validate</code> and <code>go test -race -v ./internal/policy/...</code></li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer class="navbar-bottom">
+    <div><a class="btn" href="/page/2">← Page 2: 2. Network &amp; SSRF</a></div>
+    <div class="kbd-hint"><strong>Concept 3 of 8 · 3. Cedar Policy</strong> &nbsp;·&nbsp; <span class="kbd">←</span> <span class="kbd">→</span> pages &nbsp;·&nbsp; <span class="kbd">N</span> notes</div>
+    <div><a class="btn btn-primary" href="/page/4">Page 4: 4. Credentials →</a></div>
+  </footer>
+</body>
+</html>

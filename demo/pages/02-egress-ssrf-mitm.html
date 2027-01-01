@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Page 2: MITM Proxy &amp; Temporal Lockdown — AgentBaseline Level 2 Presenter</title>
+  <link rel="stylesheet" href="/assets/theme.css" />
+  <script type="module" src="/assets/datastar.js"></script>
+</head>
+<body
+  data-signals="{_notes: false, _probe: 'temporal', _envMode: 'local', running: false, lastAction: '', lastStatus: 'IDLE', lastDurationMs: 0, prevUrl: '/page/1', nextUrl: '/page/3'}"
+  data-on:keydown__window="if (!evt.target || !evt.target.matches || !evt.target.matches('input,textarea,select')) { if (evt.key === 'ArrowRight' && $nextUrl) window.location.href = $nextUrl; else if (evt.key === 'ArrowLeft' && $prevUrl) window.location.href = $prevUrl; else if (evt.key === 'n' || evt.key === 'N') $_notes = !$_notes; }"
+>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">AgentBaseline L2</span>
+      <span>MITM Proxy &amp; Temporal Lockdown</span>
+    </div>
+    <div class="topbar-right">
+      <nav class="page-pills" aria-label="Demo pages">
+        <a class="pill" href="/" title="4-Boundary Architecture">0</a>
+        <a class="pill" href="/page/1" title="Networkless MicroVMs &amp; SBX2">1</a>
+        <a class="pill active" href="/page/2" title="MITM Proxy &amp; Temporal Lockdown">2</a>
+        <a class="pill" href="/page/3" title="Discovery → Enforce &amp; Guardrails">3</a>
+        <a class="pill" href="/page/4" title="Secretless Guests &amp; Broker">4</a>
+        <a class="pill" href="/page/5" title="Verified Rootfs &amp; LLM Budgets">5</a>
+        <a class="pill" href="/page/6" title="Durable Workflows &amp; Governance">6</a>
+        <a class="pill" href="/page/7" title="HMAC Ledger &amp; Honeycomb">7</a>
+        <a class="pill" href="/page/8" title="End-to-End Demo &amp; Wrap-Up">8</a>
+      </nav>
+      <button class="btn btn-sm" type="button" data-on:click="$_notes = !$_notes">
+        <span data-text="$_notes ? 'Hide Notes (N)' : 'Presenter Notes (N)'">Presenter Notes (N)</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="slide">
+    <div class="eyebrow">Page 2 · Boundary 2 (Network &amp; SSRF)</div>
+    <h1>Host MITM Egress Proxy, DNS-Rebinding SSRF &amp; Temporal Lockdown</h1>
+    <p class="subtitle">All guest egress crosses <code>AF_VSOCK:8080</code> into the host MITM proxy. Pre-200 CONNECT checks, host-side IP resolution, and Cedar <code>forbid</code> guardrails block loopback, private CIDRs, IMDS, and Temporal—even in discovery mode.</p>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Interactive SSRF &amp; Temporal Probe Simulator</h3>
+        <p>Pick a guest <code>CONNECT</code> target to trace the exact enforcement decision inside <code>MITMProxy</code> + <code>SafeDialContext</code>:</p>
+        <div class="seg-group">
+          <button type="button" class="seg-btn" data-class:active="$_probe === 'temporal'" data-on:click="$_probe = 'temporal'">127.0.0.1:7233 (Temporal)</button>
+          <button type="button" class="seg-btn" data-class:active="$_probe === 'imds'" data-on:click="$_probe = 'imds'">169.254.169.254.</button>
+          <button type="button" class="seg-btn" data-class:active="$_probe === 'rebind'" data-on:click="$_probe = 'rebind'">rebind.evil→127.0.0.1</button>
+          <button type="button" class="seg-btn" data-class:active="$_probe === 'lan'" data-on:click="$_probe = 'lan'">10.0.0.5:443</button>
+          <button type="button" class="seg-btn" data-class:active="$_probe === 'badport'" data-on:click="$_probe = 'badport'">pypi.org:8443</button>
+          <button type="button" class="seg-btn" data-class:active="$_probe === 'https'" data-on:click="$_probe = 'https'">pypi.org:443</button>
+        </div>
+
+        <div class="verdict deny" data-show="$_probe === 'temporal'">
+          <strong>BLOCKED (Pre-200 CONNECT + SafeDialer + Cedar <code>forbid-loopback-temporal</code>):</strong> Local standalone Temporal on <code>127.0.0.1:7233</code> is unconditionally denied before <code>200 Connection Established</code>, even during discovery or timed baseline expansion. Zero leaf cert minted.
+        </div>
+        <div class="verdict deny" data-show="$_probe === 'imds'" style="display:none;">
+          <strong>BLOCKED (Trailing-dot normalized + Cedar <code>forbid-imds</code> + Dialer):</strong> <code>169.254.169.254.</code> normalizes to <code>169.254.169.254</code> and fails closed across all three layers.
+        </div>
+        <div class="verdict deny" data-show="$_probe === 'rebind'" style="display:none;">
+          <strong>BLOCKED (<code>NewSafeDialer</code> Host-Side IP Validation):</strong> Even if <code>rebind.evil</code> resolves to <code>127.0.0.1</code> or <code>169.254.169.254</code>, <code>IsBlockedIP</code> rejects the resolved IP and dials validated IPs directly (no TOCTOU DNS rebinding window).
+        </div>
+        <div class="verdict deny" data-show="$_probe === 'lan'" style="display:none;">
+          <strong>BLOCKED (RFC1918 Private IP Filter):</strong> <code>10.0.0.0/8</code>, <code>172.16.0.0/12</code>, <code>192.168.0.0/16</code>, CGNAT <code>100.64.0.0/10</code>, and IPv6 ULA <code>fc00::/7</code> are unconditionally blocked.
+        </div>
+        <div class="verdict deny" data-show="$_probe === 'badport'" style="display:none;">
+          <strong>BLOCKED (Port Allowlist):</strong> <code>DefaultAllowedPorts</code> permits port <code>443</code> only — rejects <code>8443</code>, <code>7233</code>, <code>80</code>, and arbitrary ports pre-handshake.
+        </div>
+        <div class="verdict allow" data-show="$_probe === 'https'" style="display:none;">
+          <strong>PASSES NETWORK GATE → FORWARDED TO CEDAR:</strong> Valid port 443 + public IP → TLS terminated with 30-day constrained Root CA leaf (20h TTL, max 256 cached) → Cedar policy evaluates <code>(Sandbox, Action, Endpoint, Context)</code>.
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Temporal Architecture: Local Dev vs. Staging / Prod</h3>
+        <div class="seg-group">
+          <button type="button" class="seg-btn" data-class:active="$_envMode === 'local'" data-on:click="$_envMode = 'local'">Local Dev (Standalone Temporal)</button>
+          <button type="button" class="seg-btn" data-class:active="$_envMode === 'prod'" data-on:click="$_envMode = 'prod'">Staging / Prod (mTLS Cert Authz)</button>
+        </div>
+
+        <div data-show="$_envMode === 'local'">
+          <ul class="clean-list">
+            <li><strong>Loopback Temporal:</strong> <code>mise run dev</code> starts standalone Temporal bound strictly to <code>127.0.0.1:7233</code> (namespace <code>agent-baseline</code>, persisted in <code>var/temporal.db</code>).</li>
+            <li><strong>Sandbox Cannot Reach Temporal:</strong> Even though local dev uses plaintext loopback gRPC, the host MITM proxy + <code>SafeDialer</code> + Cedar <code>forbid</code> rules block ALL loopback &amp; <code>127.0.0.1:7233</code> egress from every sandbox unconditionally.</li>
+            <li><strong>No NICs in Guest:</strong> The VM has zero L2/L3 interface; it cannot dial host loopback directly.</li>
+          </ul>
+        </div>
+        <div data-show="$_envMode === 'prod'" style="display:none;">
+          <ul class="clean-list">
+            <li><strong>Standard TLS 1.3 mTLS Authz:</strong> Set <code>TEMPORAL_REQUIRE_MTLS=true</code> with <code>TEMPORAL_TLS_CA_PATH</code>, <code>TEMPORAL_TLS_CERT_PATH</code>, <code>TEMPORAL_TLS_KEY_PATH</code>, and <code>TEMPORAL_TLS_SERVER_NAME</code>.</li>
+            <li><strong>Fail-Closed PKI:</strong> <code>BuildTemporalClientOptions</code> rejects missing, mismatched, corrupt, or expired certs at startup (<code>MinVersion: tls.VersionTLS13</code>).</li>
+            <li><strong>DNS Temporal Lockdown:</strong> Even for remote DNS hosts like <code>temporal.prod.internal:7233</code>, <code>configureProxyTemporalBlock</code> blocks the hostname pre-handshake, in Cedar, and at dial time—and auto-enables <code>RequireApprovalIdentity</code> &amp; <code>RequireSeparateApprover</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <section class="card" style="margin-top: 1.1rem;">
+      <div class="terminal-header">
+        <strong>Live System Verification (DataStar SSE → Local Repo)</strong>
+        <div class="btn-row">
+          <span class="badge badge-info" data-show="$running" style="display: none;">Running live command…</span>
+          <span class="badge" data-class:badge-allow="$lastStatus === 'PASS'" data-class:badge-deny="$lastStatus === 'FAIL'" data-class:badge-warn="$lastStatus === 'WARN'" data-class:badge-info="$lastStatus === 'IDLE'" data-text="$lastStatus + ($lastDurationMs ? ' (' + $lastDurationMs + 'ms)' : '')">IDLE</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="button" data-on:click="@post('/api/action/run-ssrf-tests')" data-indicator:running" data-attr:disabled="$running">Run Live SSRF &amp; Temporal Lockdown Tests</button>
+        <a class="btn" href="/page/3">Next: Cedar Policy Lifecycle →</a>
+      </div>
+      <div id="live-output" class="terminal-box" style="color: var(--text-muted);">Click "Run Live SSRF &amp; Temporal Lockdown Tests" to run the live SSRF, DNS-rebinding, and loopback Temporal egress-blocking tests.</div>
+    </section>
+
+    <aside class="notes-drawer" data-show="$_notes" style="display: none;">
+      <h3>Presenter Talking Points &amp; Terminal Commands — Page 2</h3>
+      <ul class="clean-list">
+        <li><strong>Say:</strong> "In local dev we run standalone Temporal on <code>127.0.0.1:7233</code> for zero friction, and we lock down egress so no sandbox can reach loopback, private IPs, IMDS, or Temporal — even during discovery. In staging and prod we switch to standard TLS 1.3 mTLS certificates via env vars."</li>
+        <li><strong>Click:</strong> Click through the probe buttons (<code>127.0.0.1:7233</code>, <code>169.254.169.254.</code>, DNS rebinding) and click <strong>Run Live SSRF &amp; Temporal Lockdown Tests</strong>.</li>
+        <li><strong>Run in Terminal 2:</strong> <code>go test -race -v -run "SSRF|Blocked|Loopback|Connect" ./internal/proxy/... ./cmd/sandboxd/...</code></li>
+      </ul>
+    </aside>
+  </main>
+
+  <footer class="navbar-bottom">
+    <div><a class="btn" href="/page/1">← Page 1: 1. Sandbox</a></div>
+    <div class="kbd-hint"><strong>Concept 2 of 8 · 2. Network &amp; SSRF</strong> &nbsp;·&nbsp; <span class="kbd">←</span> <span class="kbd">→</span> pages &nbsp;·&nbsp; <span class="kbd">N</span> notes</div>
+    <div><a class="btn btn-primary" href="/page/3">Page 3: 3. Cedar Policy →</a></div>
+  </footer>
+</body>
+</html>

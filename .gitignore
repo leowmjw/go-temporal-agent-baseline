@@ -34,23 +34,61 @@ go.work.sum
 # .vscode/
 
 # --- AgentBaseline build & runtime artifacts ---
-# Compiled binaries (mise run build)
+# Compiled binaries (mise run build / ad-hoc go build)
 bin/
+/sandboxd
+/guest-agent
 
-# VM artifacts (mise run fetch-kernel / rootfs)
+# VM artifacts (mise run fetch-kernel / rootfs / local overrides)
 vmlinux
+vmlinuz*
 initrd.img
+initramfs*
 rootfs.img
+*.img
+*.ext4
 *.iso
+alpine-virt-*
 
-# Runtime state: audit.db (WAL + SHM), CoW sandbox clones, ephemeral Root CA
+# Runtime state: SQLite DBs (audit/state/temporal + WAL/SHM/HMAC keys/witnesses),
+# CoW sandbox clones, and ephemeral/persistent MITM Root CA private keys & certs
 var/
+*.db
+*.db-wal
+*.db-shm
+*.db.key
+*.db.witness
+*.sqlite
+*.sqlite3
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+temporal.db*
 
-# Host-only secrets (keep .env.local.example tracked)
-.env.local
-.env.*.local
+# Host-only secrets & local environment overrides (keep .env*.example tracked)
+.env
+.env.*
+!.env.example
+!.env.local.example
+.mise.local.toml
 
-# Alpine rootfs staging leftovers
+# Local AI assistant / IDE / tooling state (keep shared .agents/skills tracked)
+.commandcode/
+.claude/
+.agents/*.local.*
+.agents/settings.local.json
+.codex/
+.cursor/
+.aider*
+
+# Temporary logs, profiles, and staging leftovers
+*.log
+*.tmp
+*.bak
+*.prof
+*.pprof
 alpine-rootfs/
 
 # macOS
